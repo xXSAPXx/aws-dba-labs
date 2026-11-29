@@ -99,9 +99,32 @@ The company's real-time view of slow queries, as it runs in production: a PMM cu
 - **The dashboard Lab → Slow Queries in Real-Time** in PMM shows whether slow queries are running, how many, and by which user. It lists the slowest statements from Query Analytics, each linked to QAN, and the details of each running one.
   - The file `ansible/pmm-dashboards/slow_queries_real_time.json` is production's export, unchanged. At the upload, the playbook replaces its two data sources with this PMM's (`pmm_server_dashboards`).
   - Every run uploads it if PMM's copy is different, so a re-run replaces changes made in PMM. Save them to the file first.
-- **Known problems, as in production:**
-  - With **Service Name** on *All* (the default), the Query Analytics panel fails. Pick a service.
-  - **Slow Queries By User** hides every user except `admin`.
+- **One service at a time**, by design: with **Service Name** on *All* (the default), the Query Analytics panel fails. Pick a service.
+- **Known problem, as in production:** **Slow Queries By User** hides every user except `admin` (a saved legend override).
+
+### Slow queries and lock waits in PMM, version 2
+
+Version 2 of the custom query and its dashboard, installed next to production's: both run on the same statements, so they can be compared. One query file for the source and the replicas.
+
+- **The custom queries** (`ansible/pmm-custom-queries/v2/queries-mysqld-v2.yml`, installed as `…/medium-resolution/queries-mysqld-v2.yml` on both servers) run every 10 s. Their settings, the database, the reporting user and the limits, are in the first line of each query.
+  - `mysql_slow_statements_v2_SECONDS`: each statement a client sent that is still running past its limit. The class comes from the statement's type in performance_schema, not from its text, so a `SELECT … FOR UPDATE` is not an UPDATE and an `INSERT … SELECT` is not a SELECT.
+
+    | Class | Statement types | Limit |
+    |---|---|---|
+    | DQL | `select` | 60 s; `sb_reporting`'s 300 s |
+    | DQL, `LOCKING=yes` | `SELECT … FOR UPDATE / FOR SHARE` | 5 s |
+    | DML | `insert`, `update`, `delete`, `replace`, `load`, and their multi-table and `… SELECT` forms | 5 s |
+    | DDL | `alter`, `create`, `drop`, `rename`, `truncate` | 5 s |
+    | other | everything else, e.g. `CALL` | 60 s |
+
+    Prepared statements (the binary protocol of Java and Go drivers, or SQL's `EXECUTE`) have no type in performance_schema: theirs is the first word of their text, and their type ends in `(prepared)`. Labels: the ID, user, host without its port, database, class, type, locking, state, digest (Query Analytics' query ID) and the first 120 characters of the statement.
+  - `mysql_lock_waits_v2_SECONDS` (and `…_BLOCKER_TRX_SECONDS`, `…_BLOCKERS`): each statement in `sportsbook` that has run at least 1 s and waits for an InnoDB row lock or a table's metadata lock, with what blocks it. The blocker's ID, user and host; whether it is running or idle in its transaction; its statement, or the last one it ran when idle; how long its transaction has been open. For a metadata lock: the table, the lock, and the holder with the oldest transaction (HOLDERS: how many hold one). For a row lock: the tables the waiting statement has open, without the lock mode.
+  - **Low risk, so they cannot make an incident worse.** They read performance_schema's memory only, never `data_locks` or `INNODB_TRX`, which walk InnoDB's lock system. `data_lock_waits`, which does too, is read only for sessions whose statement has run at least 1 s, so never in normal operation. `MAX_EXECUTION_TIME(1000)` stops either query after 1 s. Replication's own threads are left out.
+  - **Before production:** set the database and the reporting user in each query's first line (production: `sportsbook_updated`, `orbit-cube`). Check that the performance_schema consumers they read are on, as they are by default: `SELECT NAME, ENABLED FROM performance_schema.setup_consumers WHERE NAME IN ('events_statements_current', 'events_transactions_current');`
+- **The dashboard Lab → Slow Queries in Real-Time v2** (`ansible/pmm-dashboards/slow_queries_real_time_v2.json`), one service at a time:
+  - Slow statements and lock waits now, by class, user and table.
+  - **Running now** (the last scrape) and **in the time range**, for statements and for lock waits. A statement links to Query Analytics by its digest (a prepared statement has none while it runs).
+  - Production's Query Analytics panel, with version 2's limits. Query Analytics from performance_schema has no user, so `sb_reporting`'s 300 s does not apply there: its long reports are listed too.
 
 ### Watch MySQL live: Dolphie
 
@@ -282,6 +305,23 @@ The deploy of 12 November 2026 checked the slow queries in PMM:
 - **A changed query file** is picked up without a restart: with the SELECT limit lowered to 5 s on the server, a 40 s SELECT appeared at 24 s.
 - **Running the playbook again** put back the dashboard edited in PMM and the changed query file. The run after it changed nothing.
 
+The deploy of 29 November 2026, with the replica (Terraform 153 s, playbook 967 s), checked version 2 of the slow queries. Each incident was played by the user who causes it in production, from the PMM server:
+- **Installed next to production's:** a rerun installed only the version 2 file on both servers and the version 2 dashboard. PMM ran the queries without a restart or an error.
+- **A forgotten transaction:** `sb_support` updated a player and stayed idle. The application's `UPDATE` of that player (DML) and `SELECT … FOR UPDATE` (DQL, `LOCKING=yes`) appeared after 5 s, and their lock waits named the support session, idle in its transaction, with its last statement.
+- **An ALTER behind a snapshot:** `sb_migrator`'s `ALTER TABLE promotions` waited behind an open `sb_reporting` snapshot (DDL, a metadata wait naming the snapshot), with the application's SELECT queued behind it.
+- **A pile-up through a foreign key:** when the snapshot ended, the ALTER waited on `player_promotions` instead. The forgotten transaction held its metadata lock through the foreign key to `players`. For 20 s, 33 of the application's `UPDATE players` queued behind the ALTER, and each of their waits named the forgotten transaction as the blocker.
+- **Reports:** `sb_reporting`'s 310 s SELECT appeared after 300 s; its 100 s one did not. An `INSERT … SELECT` was DML.
+- **Prepared statements and procedures:** an `UPDATE` sent over the binary protocol, as Java and Go drivers send it, was DML after 5 s. Binary and SQL `EXECUTE` SELECTs were DQL, with their own text. A `CALL` counted once.
+- **The replica:** a 70 s SELECT appeared after 60 s; replication's own threads never did.
+- **Query Analytics:** a statement's digest is QAN's query ID, so the dashboard's links open the right query.
+- **The dashboard** showed each incident live. The time range kept each statement and wait with the longest time it was seen.
+
+The same day, a second deploy load-tested the low-risk version of the queries against the first one (which read `data_locks` and `INNODB_TRX`), during an incident: a batch transaction holding 1,013,700 row locks, and the sportsbook's forgotten-transaction waits.
+- **Normal operation:** both queries about 4 ms. EXPLAIN ANALYZE showed InnoDB's lock tables never read.
+- **During the incident:** the lock-waits query took 52 ms, against 106–149 ms for the first version. The slow-statements query took 5 ms.
+- **sysbench** (32 threads, 300 transactions per second), in alternating 40 s windows with no monitoring, the new queries every second, or the first version every second (ten times PMM's rate): no measurable difference. The 99th percentile was 121–298 ms in every case.
+- **PMM** collected both metrics without an error. The blocker's transaction age came from `events_transactions_current`, up to 299 s.
+
 Not tested yet:
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
-- **The replica's custom query:** it is installed with the replica, but no replica was built in the test of 12 November.
+- **Production's replica query:** it is installed with the replica, but none of the test's statements reached its limits (SELECT 180 s, `sb_reporting` 1000 s).

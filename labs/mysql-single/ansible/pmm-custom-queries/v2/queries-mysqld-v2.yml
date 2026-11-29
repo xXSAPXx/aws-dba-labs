@@ -1,0 +1,265 @@
+# PMM custom queries, version 2 of production's slow query metric (pmm-custom-queries/source and replica). One file for the source
+# and the replicas, installed by the pmm_client role next to production's file, so both run on the same statements:
+#   /usr/local/percona/pmm/collectors/custom-queries/mysql/medium-resolution/queries-mysqld-v2.yml
+# PMM runs each query every 10 s (medium resolution): a statement or a lock wait shorter than that may be missed.
+#
+# Settings: the WITH settings line at the top of each query. app_db is the application's database, as in production's query
+# (production: sportsbook_updated); reporting_user gets reporting_limit for its SELECTs (production: orbit-cube).
+#
+# mysql_slow_statements_v2_SECONDS: each statement a client sent that is still running past its limit, one series per
+# statement (ID). The value is how long it has run, from performance_schema's timer of the statement.
+#   CLASS and TYPE come from the statement's type in performance_schema (statement/sql/select, .../update, ...), not from
+#   its text: a SELECT ... FOR UPDATE is a select, an INSERT ... SELECT an insert_select, whatever the text starts with.
+#     DQL    select
+#     DML    insert, insert_select, update, update_multi, delete, delete_multi, replace, replace_select, load
+#     DDL    alter_*, create_*, drop_*, rename_*, truncate
+#     other  everything else, e.g. call_procedure (a CALL counts as one statement: the procedure's own statements are not
+#            listed apart), with its TYPE
+#   Prepared statements (the binary protocol of Java and Go drivers, or SQL's EXECUTE) have no type in performance_schema:
+#   theirs is the first word of their text, leading comments left out (WITH counts as DQL), and TYPE ends in (prepared).
+#   They have no digest while they run, so no link to QAN.
+#   LOCKING yes: a SELECT ... FOR UPDATE / FOR SHARE / LOCK IN SHARE MODE, which locks rows like DML, found in its text.
+#   QUERY: the statement's text (performance_schema's first 1024 characters, performance_schema_max_sql_text_length); a
+#   prepared statement's own text (the processlist's), not EXECUTE.
+#   Limits: DQL 60 s, the reporting user's DQL 300 s; locking DQL, DML and DDL 5 s; other 60 s.
+#   DIGEST: the statement's digest, which is Query Analytics' query ID: the dashboard links each statement to QAN with it.
+#   HOST: the client's address without its port, so a client's new connection doesn't change it.
+#   Replication's own threads are left out: how far a replica is behind is replication lag (PMM's MySQL Replication dashboard).
+#
+# mysql_lock_waits_v2_SECONDS: each statement in app_db that has run at least min_seconds (1 s) and waits for a lock, with
+# what blocks it. Only those sessions are looked up (see Cost), so a wait shorter than 1 s is not recorded.
+#   LOCK_KIND row: an InnoDB row lock (data_lock_waits), with the exact blocker; a wait on several blockers is one series
+#   per blocker. SECONDS is how long the waiting statement has run. OBJECT: the tables the waiting statement has open
+#   (table_handles): the locked table for a single-table statement, all of them for a join. No lock mode.
+#   LOCK_KIND metadata: a table's metadata lock (metadata_locks, PENDING), e.g. an ALTER TABLE waiting for a transaction
+#   that read the table, and every statement queued behind that ALTER. SECONDS is how long it has waited; OBJECT and
+#   LOCK_MODE the table and the lock. The blocker shown is the session with a granted lock on the table whose transaction
+#   is the oldest: the one to look at first.
+#   QUERY: the waiting statement (inside a CALL, the procedure's statement that waits). BLOCKER_COMMAND Sleep: an idle
+#   transaction, and BLOCKER_QUERY is the last statement it ran.
+# mysql_lock_waits_v2_BLOCKER_TRX_SECONDS: how long the blocker's transaction has been open, from
+#   performance_schema.events_transactions_current (0: no transaction, or that consumer is off).
+# mysql_lock_waits_v2_BLOCKERS: how many sessions hold a lock on the table (metadata waits; 1 for a row wait).
+#
+# Cost, so that the queries cannot make an incident worse: both read performance_schema's memory only (threads,
+# events_statements_current, events_transactions_current, metadata_locks, table_handles), never information_schema.INNODB_TRX
+# or performance_schema.data_locks, which walk InnoDB's lock system. The one table that does, data_lock_waits, is read only for
+# the sessions whose statement has run at least min_seconds, by their thread ID: never while nothing runs that long.
+# MAX_EXECUTION_TIME(1000) stops either query after 1 s (that scrape then has no values). The pmm user's grants suffice.
+
+mysql_slow_statements_v2:
+  query: "WITH settings AS (SELECT 'sportsbook' AS app_db, 'sb_reporting' AS reporting_user,
+                                   60 AS dql_limit, 300 AS reporting_limit, 5 AS dml_limit, 60 AS other_limit),
+running AS (
+  SELECT
+    t.PROCESSLIST_ID AS id, t.PROCESSLIST_USER AS user, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_DB AS db,
+    t.PROCESSLIST_STATE AS state, s.EVENT_NAME IN ('statement/com/Execute', 'statement/sql/execute_sql') AS prepared,
+    s.EVENT_NAME AS event, s.DIGEST AS digest,
+    IF(s.EVENT_NAME IN ('statement/com/Execute', 'statement/sql/execute_sql'), t.PROCESSLIST_INFO, s.SQL_TEXT) AS text,
+    COALESCE(ROUND(s.TIMER_WAIT / 1000000000000), t.PROCESSLIST_TIME, 0) AS seconds
+  FROM performance_schema.threads t
+  JOIN performance_schema.events_statements_current s ON s.THREAD_ID = t.THREAD_ID AND s.NESTING_EVENT_LEVEL = 0
+  JOIN settings ON t.PROCESSLIST_DB = settings.app_db
+  WHERE t.TYPE = 'FOREGROUND'
+    AND t.NAME NOT LIKE 'thread/sql/replica%' AND t.NAME NOT LIKE 'thread/sql/slave%'
+    AND t.PROCESSLIST_COMMAND IN ('Query', 'Execute')
+    AND s.END_EVENT_ID IS NULL
+    AND COALESCE(s.TIMER_WAIT / 1000000000000, t.PROCESSLIST_TIME, 0)
+        > LEAST(settings.dql_limit, settings.reporting_limit, settings.dml_limit, settings.other_limit)
+),
+typed AS (
+  SELECT running.*,
+         IF(prepared,
+            LOWER(REGEXP_SUBSTR(REGEXP_REPLACE(IFNULL(text, ''), '^([[:space:](]|/[*].*?[*]/)+', '', 1, 0, 'n'), '^[a-z]+', 1, 1, 'i')),
+            SUBSTRING_INDEX(event, '/', -1)) AS kind
+  FROM running
+),
+classified AS (
+  SELECT typed.*,
+         CASE
+           WHEN kind IN ('select', 'with') THEN 'DQL'
+           WHEN kind IN ('insert', 'insert_select', 'update', 'update_multi', 'delete', 'delete_multi', 'replace',
+                         'replace_select', 'load') THEN 'DML'
+           WHEN kind REGEXP '^(alter|create|drop|rename|truncate)' THEN 'DDL'
+           ELSE 'other'
+         END AS class,
+         IF(kind IN ('select', 'with')
+            AND REGEXP_LIKE(text, 'for[[:space:]]+(update|share)|lock[[:space:]]+in[[:space:]]+share[[:space:]]+mode', 'i'),
+            'yes', 'no') AS locking
+  FROM typed
+)
+SELECT /*+ MAX_EXECUTION_TIME(1000) */
+  CAST(id AS CHAR) AS ID,
+  user AS USER,
+  IFNULL(REGEXP_REPLACE(host, ':[0-9]+$', ''), '') AS HOST,
+  db AS DB,
+  class AS CLASS,
+  IF(prepared, CONCAT(IFNULL(kind, '?'), ' (prepared)'), kind) AS TYPE,
+  locking AS LOCKING,
+  IFNULL(state, '') AS STATE,
+  IF(prepared, '', IFNULL(digest, '')) AS DIGEST,
+  IFNULL(LEFT(text, 120), '') AS QUERY,
+  seconds AS SECONDS
+FROM classified, settings
+WHERE (class = 'DQL' AND locking = 'no' AND user = settings.reporting_user AND seconds > settings.reporting_limit)
+   OR (class = 'DQL' AND locking = 'no' AND user != settings.reporting_user AND seconds > settings.dql_limit)
+   OR ((locking = 'yes' OR class IN ('DML', 'DDL')) AND seconds > settings.dml_limit)
+   OR (class = 'other' AND seconds > settings.other_limit);"
+
+  metrics:
+    - ID:
+        usage: "LABEL"
+        description: "Processlist ID"
+    - USER:
+        usage: "LABEL"
+        description: "User running the statement"
+    - HOST:
+        usage: "LABEL"
+        description: "Client host, without the port"
+    - DB:
+        usage: "LABEL"
+        description: "Default database of the session"
+    - CLASS:
+        usage: "LABEL"
+        description: "DQL, DML, DDL or other, from the statement's type"
+    - TYPE:
+        usage: "LABEL"
+        description: "Statement type (performance_schema), e.g. select, update_multi, insert_select"
+    - LOCKING:
+        usage: "LABEL"
+        description: "yes: a SELECT that locks rows (FOR UPDATE / FOR SHARE)"
+    - STATE:
+        usage: "LABEL"
+        description: "Thread state"
+    - DIGEST:
+        usage: "LABEL"
+        description: "Statement digest: the query ID in Query Analytics"
+    - QUERY:
+        usage: "LABEL"
+        description: "Statement text, first 120 characters"
+    - SECONDS:
+        usage: "GAUGE"
+        description: "How long the statement has run (seconds)"
+
+mysql_lock_waits_v2:
+  query: "WITH settings AS (SELECT 'sportsbook' AS app_db, 1 AS min_seconds),
+candidates AS (
+  SELECT t.THREAD_ID AS thread_id, t.PROCESSLIST_ID AS id, t.PROCESSLIST_USER AS user, t.PROCESSLIST_HOST AS host,
+         t.PROCESSLIST_DB AS db, t.PROCESSLIST_TIME AS state_seconds, IFNULL(t.PROCESSLIST_INFO, s.SQL_TEXT) AS text,
+         COALESCE(ROUND(s.TIMER_WAIT / 1000000000000), t.PROCESSLIST_TIME, 0) AS seconds
+  FROM performance_schema.threads t
+  JOIN performance_schema.events_statements_current s ON s.THREAD_ID = t.THREAD_ID AND s.NESTING_EVENT_LEVEL = 0
+  JOIN settings ON t.PROCESSLIST_DB = settings.app_db
+  WHERE t.TYPE = 'FOREGROUND'
+    AND t.NAME NOT LIKE 'thread/sql/replica%' AND t.NAME NOT LIKE 'thread/sql/slave%'
+    AND t.PROCESSLIST_COMMAND IN ('Query', 'Execute')
+    AND s.END_EVENT_ID IS NULL
+    AND COALESCE(s.TIMER_WAIT / 1000000000000, t.PROCESSLIST_TIME, 0) >= settings.min_seconds
+),
+row_waits AS (
+  SELECT STRAIGHT_JOIN c.thread_id, w.BLOCKING_THREAD_ID AS blocking
+  FROM candidates c
+  JOIN performance_schema.data_lock_waits w ON w.REQUESTING_THREAD_ID = c.thread_id
+  GROUP BY c.thread_id, w.BLOCKING_THREAD_ID
+),
+row_tables AS (
+  SELECT STRAIGHT_JOIN r.thread_id,
+         GROUP_CONCAT(DISTINCT CONCAT(h.OBJECT_SCHEMA, '.', h.OBJECT_NAME) ORDER BY h.OBJECT_NAME SEPARATOR ', ') AS tables
+  FROM (SELECT DISTINCT thread_id FROM row_waits) r
+  JOIN performance_schema.table_handles h ON h.OWNER_THREAD_ID = r.thread_id
+  WHERE h.OBJECT_TYPE = 'TABLE' AND h.EXTERNAL_LOCK IS NOT NULL
+  GROUP BY r.thread_id
+),
+metadata_waits AS (
+  SELECT STRAIGHT_JOIN c.thread_id, g.OWNER_THREAD_ID AS blocking,
+         CONCAT(p.OBJECT_SCHEMA, '.', p.OBJECT_NAME) AS object, p.LOCK_TYPE AS mode,
+         ROW_NUMBER() OVER (PARTITION BY c.thread_id ORDER BY gx.TIMER_START IS NULL, gx.TIMER_START, g.OWNER_THREAD_ID) AS n,
+         COUNT(*) OVER (PARTITION BY c.thread_id) AS holders
+  FROM candidates c
+  JOIN performance_schema.metadata_locks p
+    ON p.OWNER_THREAD_ID = c.thread_id AND p.LOCK_STATUS = 'PENDING' AND p.OBJECT_TYPE = 'TABLE'
+  JOIN performance_schema.metadata_locks g
+    ON g.OBJECT_TYPE = p.OBJECT_TYPE AND g.OBJECT_SCHEMA = p.OBJECT_SCHEMA AND g.OBJECT_NAME = p.OBJECT_NAME
+   AND g.LOCK_STATUS = 'GRANTED' AND g.OWNER_THREAD_ID != p.OWNER_THREAD_ID
+  LEFT JOIN performance_schema.events_transactions_current gx ON gx.THREAD_ID = g.OWNER_THREAD_ID AND gx.STATE = 'ACTIVE'
+),
+waits AS (
+  SELECT r.thread_id, r.blocking, 'row' AS kind, IFNULL(rt.tables, '') AS object, '' AS mode, c.seconds, 1 AS holders
+  FROM row_waits r JOIN candidates c ON c.thread_id = r.thread_id LEFT JOIN row_tables rt ON rt.thread_id = r.thread_id
+  UNION ALL
+  SELECT m.thread_id, m.blocking, 'metadata', m.object, m.mode, c.state_seconds, m.holders
+  FROM metadata_waits m JOIN candidates c ON c.thread_id = m.thread_id
+  WHERE m.n = 1
+)
+SELECT /*+ MAX_EXECUTION_TIME(1000) */
+  CAST(c.id AS CHAR) AS ID,
+  IFNULL(c.user, '') AS USER,
+  IFNULL(REGEXP_REPLACE(c.host, ':[0-9]+$', ''), '') AS HOST,
+  IFNULL(c.db, '') AS DB,
+  w.kind AS LOCK_KIND,
+  w.object AS OBJECT,
+  w.mode AS LOCK_MODE,
+  IFNULL(LEFT(c.text, 120), '') AS QUERY,
+  CAST(bt.PROCESSLIST_ID AS CHAR) AS BLOCKER_ID,
+  IFNULL(bt.PROCESSLIST_USER, '') AS BLOCKER_USER,
+  IFNULL(REGEXP_REPLACE(bt.PROCESSLIST_HOST, ':[0-9]+$', ''), '') AS BLOCKER_HOST,
+  IFNULL(bt.PROCESSLIST_COMMAND, '') AS BLOCKER_COMMAND,
+  IFNULL(LEFT(IFNULL(bt.PROCESSLIST_INFO, bs.SQL_TEXT), 120), '') AS BLOCKER_QUERY,
+  IFNULL(w.seconds, 0) AS SECONDS,
+  w.holders AS BLOCKERS,
+  IFNULL(ROUND(bx.TIMER_WAIT / 1000000000000), 0) AS BLOCKER_TRX_SECONDS
+FROM waits w
+JOIN candidates c ON c.thread_id = w.thread_id
+LEFT JOIN performance_schema.threads bt ON bt.THREAD_ID = w.blocking
+LEFT JOIN performance_schema.events_statements_current bs ON bs.THREAD_ID = w.blocking AND bs.NESTING_EVENT_LEVEL = 0
+LEFT JOIN performance_schema.events_transactions_current bx ON bx.THREAD_ID = w.blocking AND bx.STATE = 'ACTIVE';"
+
+  metrics:
+    - ID:
+        usage: "LABEL"
+        description: "Processlist ID of the waiting session"
+    - USER:
+        usage: "LABEL"
+        description: "User of the waiting session"
+    - HOST:
+        usage: "LABEL"
+        description: "Client host of the waiting session, without the port"
+    - DB:
+        usage: "LABEL"
+        description: "Default database of the waiting session"
+    - LOCK_KIND:
+        usage: "LABEL"
+        description: "row (InnoDB row lock) or metadata (table metadata lock)"
+    - OBJECT:
+        usage: "LABEL"
+        description: "Metadata wait: the locked table. Row wait: the tables the waiting statement has open"
+    - LOCK_MODE:
+        usage: "LABEL"
+        description: "Metadata wait: the lock requested, e.g. EXCLUSIVE (empty for a row wait)"
+    - QUERY:
+        usage: "LABEL"
+        description: "The waiting statement, first 120 characters"
+    - BLOCKER_ID:
+        usage: "LABEL"
+        description: "Processlist ID of the blocking session"
+    - BLOCKER_USER:
+        usage: "LABEL"
+        description: "User of the blocking session"
+    - BLOCKER_HOST:
+        usage: "LABEL"
+        description: "Client host of the blocking session, without the port"
+    - BLOCKER_COMMAND:
+        usage: "LABEL"
+        description: "What the blocking session does: Query (running) or Sleep (idle in its transaction)"
+    - BLOCKER_QUERY:
+        usage: "LABEL"
+        description: "The blocking session's running statement, or its last one when idle, first 120 characters"
+    - SECONDS:
+        usage: "GAUGE"
+        description: "Metadata wait: how long it has waited. Row wait: how long the waiting statement has run (seconds)"
+    - BLOCKERS:
+        usage: "GAUGE"
+        description: "How many sessions hold a lock on the table (metadata locks; 1 for row locks)"
+    - BLOCKER_TRX_SECONDS:
+        usage: "GAUGE"
+        description: "How long the blocking session's transaction has been open (seconds; 0: none, or not instrumented)"
