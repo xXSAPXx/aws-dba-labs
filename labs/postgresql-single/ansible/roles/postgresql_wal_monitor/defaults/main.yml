@@ -1,0 +1,18 @@
+---
+# The WAL archiving monitor from dba-ops-scripts (dba_ops_scripts_dir in group_vars/all.yml), installed as on a production server:
+# with its log rotation and cron entries. It reads pgBackRest's configuration and logs (the pgbackrest role) and writes its metrics
+# into node_exporter's textfile folder (the node_exporter role, before this one in site.yml).
+postgresql_wal_monitor_src: "{{ dba_ops_scripts_dir }}/postgresql_prod_backup_scripts"
+postgresql_wal_monitor_path: /opt/scripts/postgresql_wal_monitor_v1.sh
+
+# /etc/cron.d/postgresql_wal_monitor, in the server's local time (UTC on the lab), as in the script's notes: --archive_status every
+# minute (it logs only a change), pgbackrest check every hour, pgbackrest verify on Sunday at 06:00, away from the full backups
+# (Monday and Friday 02:00). For a lab session of a few hours, run --check and --verify by hand, or set e.g. in group_vars/postgresql.yml:
+#   postgresql_wal_monitor_cron:
+#     - { schedule: "* * * * *", option: --archive_status }
+#     - { schedule: "*/10 * * * *", option: --check }
+#     - { schedule: "40 */2 * * *", option: --verify }
+postgresql_wal_monitor_cron:
+  - { schedule: "* * * * *", option: --archive_status }
+  - { schedule: "15 * * * *", option: --check }
+  - { schedule: "0 6 * * 0", option: --verify }

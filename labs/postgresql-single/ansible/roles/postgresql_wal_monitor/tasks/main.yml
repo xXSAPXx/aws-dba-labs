@@ -1,0 +1,48 @@
+---
+# The WAL monitor as on a production server: in /opt/scripts, with its log rotation and its cron entries. cron and /opt/scripts come
+# with the postgresql_backup_script role, before this one in site.yml.
+
+- name: Look for the WAL monitor in dba-ops-scripts, on this machine
+  ansible.builtin.stat:
+    path: "{{ postgresql_wal_monitor_src }}/postgresql_wal_monitor_v1.sh"
+  delegate_to: localhost
+  become: false
+  register: postgresql_wal_monitor_source
+
+- name: Stop if dba-ops-scripts is not next to this repository
+  ansible.builtin.assert:
+    that: postgresql_wal_monitor_source.stat.exists
+    fail_msg: >-
+      {{ postgresql_wal_monitor_src }}/postgresql_wal_monitor_v1.sh not found. Clone dba-ops-scripts next to aws-dba-labs,
+      or set dba_ops_scripts_dir in group_vars/all.yml.
+    quiet: true
+
+# The script as it is in dba-ops-scripts, with the lab's stanza (its other settings are the lab's already). Written from its content,
+# so a rerun changes nothing unless the script in dba-ops-scripts changed:
+- name: Install the WAL monitor
+  ansible.builtin.copy:
+    content: >-
+      {{ lookup('ansible.builtin.file', postgresql_wal_monitor_src ~ '/postgresql_wal_monitor_v1.sh', rstrip=False)
+         | regex_replace('(?m)^PGBACKREST_STANZA=.*$', postgresql_wal_monitor_stanza_line) }}
+    dest: "{{ postgresql_wal_monitor_path }}"
+    owner: root
+    group: root
+    mode: "0700"
+  vars:
+    postgresql_wal_monitor_stanza_line: 'PGBACKREST_STANZA="{{ pgbackrest_stanza }}"'
+
+- name: Install the log rotation of the monitor's log
+  ansible.builtin.copy:
+    src: "{{ postgresql_wal_monitor_src }}/postgresql_wal_monitor.logrotate.example"
+    dest: /etc/logrotate.d/postgresql_wal_monitor
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Schedule the monitor (cron)
+  ansible.builtin.template:
+    src: postgresql_wal_monitor.cron.j2
+    dest: /etc/cron.d/postgresql_wal_monitor
+    owner: root
+    group: root
+    mode: "0644"

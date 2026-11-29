@@ -7,7 +7,7 @@ A single Percona PostgreSQL 17 server in a private subnet, monitored by PMM 3, w
 - **VPC** `10.0.0.0/24`: one public subnet, two private subnets in two availability zones, and a NAT gateway.
 - **postgresql-source**: Percona PostgreSQL 17 with pg_stat_monitor, pgAudit and data checksums, in private subnet 1. Its data lives on a separate encrypted gp3 volume (20 GB by default, mounted at `/var/lib/pgsql`), and the logical backups on another (20 GB, `/backup`). The configuration is sized from the server's RAM and CPUs (`conf.d/01-lab.conf`, every setting commented), and `pg_hba.conf` lets each user reach only its own database, only from the PMM server.
 - **pmm-server**: PMM 3 (Docker) in the public subnet, with [Prometheus and Grafana](#prometheus-and-grafana) next to it (Docker). Also the SSH jump host and the application side: the labapp probe and shop workload, and the load tools (psql, pgbench). SSH, the PMM UI, Grafana and Prometheus accept connections only from your `admin_cidr`.
-- **Backup bucket** for pgBackRest and the pg_dump backups, destroyed with the lab, an IAM role for `postgresql-source` to use it, and the repository's passphrase in Secrets Manager. The playbook sets up pgBackRest (encrypted), WAL archiving and the backup script with its cron: see [Backups: pgBackRest and the S3 bucket](#backups-pgbackrest-and-the-s3-bucket).
+- **Backup bucket** for pgBackRest and the pg_dump backups, destroyed with the lab, an IAM role for `postgresql-source` to use it, and the repository's passphrase in Secrets Manager. The playbook sets up pgBackRest (encrypted), WAL archiving, the backup script and the WAL archiving monitor with their cron: see [Backups: pgBackRest and the S3 bucket](#backups-pgbackrest-and-the-s3-bucket).
 
 Both servers run Rocky Linux 10 (the newest official image at deploy time): PostgreSQL on a t3.small, the PMM server on a t3.medium because it also generates the load. Change them with `postgresql_instance_type` and `pmm_instance_type` in `terraform.tfvars`; Rocky Linux 10 needs a current type such as t3 or m7i, not t2.
 
@@ -30,7 +30,7 @@ Run all commands from a Linux or macOS shell. On Windows, use Ubuntu on WSL (see
    ```bash
    ansible-galaxy collection install -r labs/postgresql-single/ansible/requirements.yml
    ```
-4. Clone [dba-ops-scripts](https://github.com/xXSAPXx/dba-ops-scripts) next to this repository (`dba-ops-scripts/` beside `aws-dba-labs/`): the playbook installs its PostgreSQL backup script from there (`dba_ops_scripts_dir` in `ansible/group_vars/all.yml`).
+4. Clone [dba-ops-scripts](https://github.com/xXSAPXx/dba-ops-scripts) next to this repository (`dba-ops-scripts/` beside `aws-dba-labs/`): the playbook installs its PostgreSQL backup script and WAL monitor from there (`dba_ops_scripts_dir` in `ansible/group_vars/all.yml`).
 
 ## Deploy
 
@@ -43,7 +43,7 @@ cd ../ansible
 ansible-playbook site.yml    # about 11 minutes on the first run, 3 after that
 ```
 
-`terraform apply` also writes the SSH config (`~/.ssh/aws-postgresql-lab.conf`) and the Ansible inventory (`ansible/inventory.ini`) with the new IPs, the disks, the backup bucket and the passphrase's secret. The playbook installs PostgreSQL and PMM, sets up pgBackRest (encrypted) with WAL archiving to the bucket and the backup script with its cron, generates the lab passwords into `ansible/credentials/`, registers PostgreSQL in PMM, builds the shop database with Liquibase (the first run also generates its data, about 5 minutes), and starts the application: the labapp probe and the shop workload. Last, it takes the first full backup (about a minute).
+`terraform apply` also writes the SSH config (`~/.ssh/aws-postgresql-lab.conf`) and the Ansible inventory (`ansible/inventory.ini`) with the new IPs, the disks, the backup bucket and the passphrase's secret. The playbook installs PostgreSQL and PMM, sets up pgBackRest (encrypted) with WAL archiving to the bucket, the backup script and the WAL archiving monitor with their cron, generates the lab passwords into `ansible/credentials/`, registers PostgreSQL in PMM, builds the shop database with Liquibase (the first run also generates its data, about 5 minutes), and starts the application: the labapp probe and the shop workload. Last, it takes the first full backup (about a minute).
 
 The two servers are set up at the same time, and the shop's data is generated while PMM is still being installed: the long steps overlap. If the new NAT gateway is slow to pass traffic, the first run takes a minute or two longer.
 
@@ -302,6 +302,36 @@ sudo -iu postgres pgbackrest --stanza=postgresql-single info
 
 How the script works, step by step: [its workflow](https://github.com/xXSAPXx/dba-ops-scripts/blob/main/postgresql_prod_backup_scripts/postgresql_backup_workflow.md).
 
+### The WAL archiving monitor
+
+Between two backups, point-in-time recovery depends on every WAL segment reaching the bucket. The playbook (role `postgresql_wal_monitor`) installs [`postgresql_wal_monitor_v1.sh`](https://github.com/xXSAPXx/dba-ops-scripts/tree/main/postgresql_prod_backup_scripts) from dba-ops-scripts as on a production server: in `/opt/scripts`, with its log rotation and cron.
+
+| When (UTC) | Option | What |
+|---|---|---|
+| Every minute | `--archive_status` | `pg_stat_archiver`, the WAL waiting in `pg_wal/archive_status`, `pg_wal`'s size and free disk, the replication slots, and pgBackRest's logs for dropped WAL. It logs only a change: archiving fails or works again, WAL was dropped, PostgreSQL stops answering, a slot is lost |
+| Every hour at :15 | `--check` | `pgbackrest check`: a WAL switch, and a wait until that segment is in the bucket |
+| Sunday 06:00 | `--verify` | `pgbackrest verify`: reads and checks every backup and WAL file in the bucket |
+
+The schedule is `postgresql_wal_monitor_cron`. By hand, as root:
+
+```bash
+sudo /opt/scripts/postgresql_wal_monitor_v1.sh --archive_status   # prints everything it reads
+sudo /opt/scripts/postgresql_wal_monitor_v1.sh --check            # about 1 s
+sudo /opt/scripts/postgresql_wal_monitor_v1.sh --verify           # about 1 minute on a new lab
+sudo less -R /var/log/postgresql_wal_monitor.log
+```
+
+- **Metrics:** `node_postgresql_wal_archive_*`, `node_postgresql_wal_slot_*` (one series per slot, with the labels `slot` and `slot_type`), `node_postgresql_pgbackrest_check_*` and `node_postgresql_pgbackrest_verify_*`. The slot holding the most WAL: `topk(1, node_postgresql_wal_slot_retained_bytes)`.
+- **Make it fire:** `labapp scenario run abandoned-slot` leaves a slot that nobody reads. To make archiving fail, add an inline policy that denies `s3:*` on the bucket to the server's role (`terraform output postgresql_iam_role`), and delete it afterwards.
+- **Only the primary is watched.** In recovery (a replica, or a point-in-time recovery not ended yet) a run removes the monitor's metrics and ends with exit 0.
+
+Good to know, from the drill below:
+
+- **`pgbackrest verify` does not find a hole of dropped WAL.** When more WAL waits than `archive-push-queue-max`, pgBackRest drops it and PostgreSQL counts it as archived. `verify` passes, and `pgbackrest info` shows no gap. The monitor's drop count (`node_postgresql_wal_archive_dropped_total`) is the only sign. Take a full backup at once; the hole stays in the bucket until the backups before it expire (7 days).
+- **Right after a drop, archiving looks healthy** for a minute or two: nothing waits, and the last WAL archived is new. Alert on the drop count, and on `node_postgresql_wal_archive_status` over a window, not only at one moment.
+- **`pgbackrest verify` ends with exit 0 when its report says `status: error`**: with a damaged file in the bucket, or with the bucket unreachable. The monitor reads the report, not only the exit code.
+- **`--verify` and a full backup slow each other down:** in the lab, a full backup took 71 s instead of 21 s. Keep them apart.
+
 ### pgBackRest's settings
 
 Why each setting:
@@ -400,3 +430,14 @@ The deploy of 26 November 2026, from scratch (Terraform 164 s, playbook 886 s), 
 - **From cron:** an incremental started by cron itself ran like the others (16 s), with its metrics.
 - **Metrics:** every `node_postgresql_*` metric reached Prometheus.
 - **Running the playbook again** changes nothing.
+
+The deploy of 28 November 2026, from scratch (Terraform 134 s, playbook 917 s), drilled the WAL archiving monitor (pgBackRest 2.60.1):
+- **The setup:** the installed monitor differs from the one in dba-ops-scripts only in its stanza. During the shop's data generation (about 4 GB of WAL) at most 4 segments waited, for at most 1 s, and the monitor logged nothing: nothing changed. Over the deploy and the drill, cron ran it 57 times; it logged 17 of them, each a change or a drop.
+- **The bucket blocked** (an IAM Deny on the server's role): the next run logged "archiving fails", and the WAL waiting and its age climbed. `--check` failed on the 403. `--verify` failed: its report said `status: error`, with exit 0. Unblocked, the first run after the change logged "archiving works" again.
+- **Dropped WAL** (bucket blocked, `archive-push-queue-max=64MB`, about 150 MB of writes): pgBackRest dropped 12, then 5, 5 and 5 segments. The monitor counted 27, exactly the jumps in `pg_stat_archiver`'s archived count and the 27 segments missing in the bucket. A log rotation by pgBackRest's own logrotate (`copytruncate`) in the middle counted nothing twice. `verify` and `info` showed no hole.
+- **During a full backup:** `--check` passed (25 s instead of 1 s), and `--verify` passed with a warning about the unfinished backup. During an `expire` of the oldest backup, `--verify` passed.
+- **A damaged WAL file** in the bucket: `--verify` failed on `checksum invalid: 1`; with the file put back, it passed.
+- **Replication slots:** `abandoned-slot` showed in the metrics as `debezium`, not in use, holding 110 MB. With `max_slot_wal_keep_size = 64MB` PostgreSQL invalidated it, and the next run logged the slot as lost.
+- **PostgreSQL stopped:** "no answer" was logged, and the WAL waiting and `pg_wal` still came in from the disk. **Frozen** (the postmaster stopped with `SIGSTOP`): the run ended after 22 s, with "no answer within 20s".
+- **Point-in-time recovery with pause:** while paused in recovery, the metrics were removed and `--check` ended with exit 0. After the resume, on timeline 2, the next run logged "archiving works" and `--check` passed.
+- **Run locks:** a second `--verify` during the first was refused, and `--archive_status` ran every minute during `--verify`.
