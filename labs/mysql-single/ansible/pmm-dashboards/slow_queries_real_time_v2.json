@@ -1,0 +1,2123 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Version 2 of Slow Queries in Real-Time (custom queries in queries-mysqld-v2.yml): slow statements by class (DQL, DML, DDL) from performance_schema, and lock waits with their blockers. One service at a time.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "preload": true,
+  "refresh": "10s",
+  "schemaVersion": 41,
+  "tags": [
+    "MySQL"
+  ],
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "Europe/Kiev",
+  "title": "Slow Queries in Real-Time v2",
+  "uid": "slow-queries-real-time-v2",
+  "version": 1,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Slow statements now",
+      "description": "Statements running past their limit at the last scrape (every 10 s): SELECT 60 s, the reporting user's SELECT 300 s; DML, DDL and locking reads (SELECT ... FOR UPDATE / FOR SHARE) 5 s; other statements 60 s.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count(mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\"}) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Slow DQL",
+      "description": "SELECTs running past their limit now (60 s; the reporting user's 300 s). Locking reads are counted with DML.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count(mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\", CLASS=\"DQL\", LOCKING=\"no\"}) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Slow DML, DDL, locking reads",
+      "description": "INSERT, UPDATE, DELETE, REPLACE, LOAD, DDL and SELECT ... FOR UPDATE / FOR SHARE running past 5 s now: they hold locks while they run.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count(mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\", CLASS=~\"DML|DDL\"} or mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\", LOCKING=\"yes\"}) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Longest running",
+      "description": "How long the oldest slow statement has run, at the last scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max(mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\"}) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Lock waits now",
+      "description": "Statements that have run at least 1 s and wait for a row lock or a table's metadata lock, at the last scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count(count by (ID) (mysql_lock_waits_v2_SECONDS{service_name=\"$service_name\"})) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Longest lock wait",
+      "description": "How long the statement that has waited longest has waited, at the last scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max(mysql_lock_waits_v2_SECONDS{service_name=\"$service_name\"}) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Slow statements by class",
+      "description": "Statements running past their limit, by class: DQL (SELECT), DML, DDL, other. The class comes from the statement's type in performance_schema, not from its text.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count by (CLASS) (mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\"})",
+          "legendFormat": "{{CLASS}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Slow statements by user",
+      "description": "Statements running past their limit, by the user running them.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count by (USER) (mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\"})",
+          "legendFormat": "{{USER}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Running now",
+      "description": "The slow statements running at the last scrape, longest first. Click a statement to open it in Query Analytics (by its digest; prepared statements have none while they run). A statement leaves this table when it ends: see the time range below for the ones that ended.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "ID": true,
+              "USER": true,
+              "HOST": true,
+              "DB": true,
+              "CLASS": true,
+              "TYPE": true,
+              "LOCKING": true,
+              "STATE": true,
+              "Value": true,
+              "QUERY": true,
+              "DIGEST": true
+            },
+            "indexByName": {
+              "ID": 0,
+              "USER": 1,
+              "HOST": 2,
+              "DB": 3,
+              "CLASS": 4,
+              "TYPE": 5,
+              "LOCKING": 6,
+              "STATE": 7,
+              "Value": 8,
+              "QUERY": 9,
+              "DIGEST": 10
+            },
+            "renameByName": {
+              "Value": "SECONDS"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": true,
+            "minWidth": 70,
+            "filterable": false
+          },
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SECONDS"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "USER"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HOST"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DB"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CLASS"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TYPE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LOCKING"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "STATE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 230
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DIGEST"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "QUERY"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in QAN",
+                    "url": "/graph/d/pmm-qan/pmm-query-analytics?filter_by=${__data.fields.DIGEST}&group_by=queryid&var-service_name=${service_name}&${__url_time_range}&details_tab=details&query_selected=true",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "SECONDS",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "Slow statements in the time range",
+      "description": "Every slow statement seen in the dashboard's time range, running or ended, with the longest time it was seen running. Click a statement to open it in Query Analytics.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time(mysql_slow_statements_v2_SECONDS{service_name=\"$service_name\"}[$__range])",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "ID": true,
+              "USER": true,
+              "HOST": true,
+              "DB": true,
+              "CLASS": true,
+              "TYPE": true,
+              "LOCKING": true,
+              "STATE": true,
+              "Value": true,
+              "QUERY": true,
+              "DIGEST": true
+            },
+            "indexByName": {
+              "ID": 0,
+              "USER": 1,
+              "HOST": 2,
+              "DB": 3,
+              "CLASS": 4,
+              "TYPE": 5,
+              "LOCKING": 6,
+              "STATE": 7,
+              "Value": 8,
+              "QUERY": 9,
+              "DIGEST": 10
+            },
+            "renameByName": {
+              "Value": "SECONDS"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": true,
+            "minWidth": 70,
+            "filterable": false
+          },
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SECONDS"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "USER"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HOST"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DB"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CLASS"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TYPE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LOCKING"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "STATE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 230
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DIGEST"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "QUERY"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in QAN",
+                    "url": "/graph/d/pmm-qan/pmm-query-analytics?filter_by=${__data.fields.DIGEST}&group_by=queryid&var-service_name=${service_name}&${__url_time_range}&details_tab=details&query_selected=true",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "SECONDS",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "Top queries in Query Analytics (open in QAN)",
+      "description": "From Query Analytics: the statements that ended in the time range, whose average run time is past its limit (SELECT 60 s, DML and DDL 5 s), by total time. Query Analytics from performance_schema has no user, so the reporting user's 300 s does not apply here: its long reports are listed too. Click a row to open it in QAN.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "PDEE91DDB90597936"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "PDEE91DDB90597936"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  queryid AS pmm_queryid,\n  any(fingerprint) AS Query,\n  sum(num_queries) AS Query_Count,\n  round(sum(m_query_time_sum), 2) AS Total_time_s,\n  round(sum(m_query_time_sum) / sum(m_query_time_cnt), 2) AS avg_time_s\nFROM pmm.metrics\nWHERE period_start >= $__fromTime\n  AND period_start <= $__toTime\n  AND service_name = '${service_name}'\n  AND fingerprint != 'ping'\nGROUP BY queryid\nHAVING\n  (match(lowerUTF8(any(fingerprint)), '^select\\\\s') AND avg_time_s > 60)\n  OR (match(lowerUTF8(any(fingerprint)), '^(insert|update|delete|replace)\\\\s') AND avg_time_s > 5)\n  OR (match(lowerUTF8(any(fingerprint)), '^(alter|create|drop|rename|truncate)\\\\s') AND avg_time_s > 5)\nORDER BY Total_time_s DESC\nLIMIT 25",
+          "refId": "A",
+          "pluginVersion": "4.15.0",
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 1000,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": true
+          },
+          "links": [
+            {
+              "title": "Open in QAN",
+              "url": "/graph/d/pmm-qan/pmm-query-analytics?filter_by=${__data.fields.pmm_queryid}&group_by=queryid&var-service_name=${service_name}&${__url_time_range}&details_tab=details&query_selected=true",
+              "targetBlank": true
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pmm_queryid"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Query"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 700
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "id": 11,
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Lock waits by table",
+      "description": "Statements waiting for a lock, by table and kind: row (InnoDB row lock) or metadata (the table's metadata lock, e.g. an ALTER TABLE and the statements queued behind it).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "count by (OBJECT, LOCK_KIND) (count by (ID, OBJECT, LOCK_KIND) (mysql_lock_waits_v2_SECONDS{service_name=\"$service_name\"}))",
+          "legendFormat": "{{OBJECT}} ({{LOCK_KIND}})",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Longest lock wait by table",
+      "description": "How long the statement that has waited longest has waited, by table and kind.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max by (OBJECT, LOCK_KIND) (mysql_lock_waits_v2_SECONDS{service_name=\"$service_name\"})",
+          "legendFormat": "{{OBJECT}} ({{LOCK_KIND}})",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Lock waits now",
+      "description": "Statements (running at least 1 s) waiting for a lock at the last scrape, longest first, with what blocks them. TABLE: for a metadata wait the locked table, for a row wait the tables the statement has open; MODE only for metadata waits. BLOCKER IS idle in transaction: the blocking session runs nothing, but its open transaction keeps the lock (BLOCKER QUERY is the last statement it ran). BLOCKER TRX: how long its transaction has been open. Metadata waits show the holder with the oldest transaction; HOLDERS is how many sessions hold a lock on the table.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "mysql_lock_waits_v2_SECONDS{service_name=\"$service_name\"} * 1",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "mysql_lock_waits_v2_BLOCKER_TRX_SECONDS{service_name=\"$service_name\"} * 1",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "mysql_lock_waits_v2_BLOCKERS{service_name=\"$service_name\"} * 1",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "ID": true,
+              "USER": true,
+              "HOST": true,
+              "LOCK_KIND": true,
+              "OBJECT": true,
+              "LOCK_MODE": true,
+              "Value #A": true,
+              "QUERY": true,
+              "BLOCKER_ID": true,
+              "BLOCKER_USER": true,
+              "BLOCKER_HOST": true,
+              "BLOCKER_COMMAND": true,
+              "Value #B": true,
+              "Value #C": true,
+              "BLOCKER_QUERY": true
+            },
+            "indexByName": {
+              "ID": 0,
+              "USER": 1,
+              "HOST": 2,
+              "LOCK_KIND": 3,
+              "OBJECT": 4,
+              "LOCK_MODE": 5,
+              "Value #A": 6,
+              "QUERY": 7,
+              "BLOCKER_ID": 8,
+              "BLOCKER_USER": 9,
+              "BLOCKER_HOST": 10,
+              "BLOCKER_COMMAND": 11,
+              "Value #B": 12,
+              "Value #C": 13,
+              "BLOCKER_QUERY": 14
+            },
+            "renameByName": {
+              "LOCK_KIND": "LOCK",
+              "OBJECT": "TABLE",
+              "LOCK_MODE": "MODE",
+              "Value #A": "WAITING",
+              "BLOCKER_ID": "BLOCKER ID",
+              "BLOCKER_USER": "BLOCKER USER",
+              "BLOCKER_HOST": "BLOCKER HOST",
+              "BLOCKER_COMMAND": "BLOCKER IS",
+              "Value #B": "BLOCKER TRX",
+              "Value #C": "HOLDERS",
+              "BLOCKER_QUERY": "BLOCKER QUERY"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": true,
+            "minWidth": 70,
+            "filterable": false
+          },
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "WAITING"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER TRX"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HOLDERS"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "USER"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HOST"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TABLE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MODE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER USER"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER HOST"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LOCK"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER IS"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Sleep": {
+                        "text": "idle in transaction",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "Query": {
+                        "text": "running",
+                        "color": "text",
+                        "index": 1
+                      },
+                      "Execute": {
+                        "text": "running (prepared)",
+                        "color": "text",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "WAITING",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 24,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "Lock waits in the time range",
+      "description": "Every lock wait seen in the dashboard's time range, with the longest time it was seen waiting and its blocker's oldest transaction age.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FugqTr57z"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time(mysql_lock_waits_v2_SECONDS{service_name=\"$service_name\"}[$__range]) * 1",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time(mysql_lock_waits_v2_BLOCKER_TRX_SECONDS{service_name=\"$service_name\"}[$__range]) * 1",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FugqTr57z"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time(mysql_lock_waits_v2_BLOCKERS{service_name=\"$service_name\"}[$__range]) * 1",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "ID": true,
+              "USER": true,
+              "HOST": true,
+              "LOCK_KIND": true,
+              "OBJECT": true,
+              "LOCK_MODE": true,
+              "Value #A": true,
+              "QUERY": true,
+              "BLOCKER_ID": true,
+              "BLOCKER_USER": true,
+              "BLOCKER_HOST": true,
+              "BLOCKER_COMMAND": true,
+              "Value #B": true,
+              "Value #C": true,
+              "BLOCKER_QUERY": true
+            },
+            "indexByName": {
+              "ID": 0,
+              "USER": 1,
+              "HOST": 2,
+              "LOCK_KIND": 3,
+              "OBJECT": 4,
+              "LOCK_MODE": 5,
+              "Value #A": 6,
+              "QUERY": 7,
+              "BLOCKER_ID": 8,
+              "BLOCKER_USER": 9,
+              "BLOCKER_HOST": 10,
+              "BLOCKER_COMMAND": 11,
+              "Value #B": 12,
+              "Value #C": 13,
+              "BLOCKER_QUERY": 14
+            },
+            "renameByName": {
+              "LOCK_KIND": "LOCK",
+              "OBJECT": "TABLE",
+              "LOCK_MODE": "MODE",
+              "Value #A": "WAITING",
+              "BLOCKER_ID": "BLOCKER ID",
+              "BLOCKER_USER": "BLOCKER USER",
+              "BLOCKER_HOST": "BLOCKER HOST",
+              "BLOCKER_COMMAND": "BLOCKER IS",
+              "Value #B": "BLOCKER TRX",
+              "Value #C": "HOLDERS",
+              "BLOCKER_QUERY": "BLOCKER QUERY"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": true,
+            "minWidth": 70,
+            "filterable": false
+          },
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "WAITING"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER TRX"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HOLDERS"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "USER"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HOST"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TABLE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MODE"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER USER"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER HOST"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LOCK"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLOCKER IS"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Sleep": {
+                        "text": "idle in transaction",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "Query": {
+                        "text": "running",
+                        "color": "text",
+                        "index": 1
+                      },
+                      "Execute": {
+                        "text": "running (prepared)",
+                        "color": "text",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "WAITING",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 24,
+        "h": 9
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "service_name",
+        "label": "Service Name",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "FugqTr57z"
+        },
+        "definition": "label_values({__name__=~\"mysql_slow_statements_v2_SECONDS|mysql_lock_waits_v2_SECONDS\"},service_name)",
+        "query": {
+          "qryType": 1,
+          "query": "label_values({__name__=~\"mysql_slow_statements_v2_SECONDS|mysql_lock_waits_v2_SECONDS\"},service_name)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "current": {},
+        "options": [],
+        "skipUrlSync": false
+      }
+    ]
+  }
+}

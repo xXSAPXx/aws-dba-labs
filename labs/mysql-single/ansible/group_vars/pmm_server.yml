@@ -56,6 +56,9 @@ prometheus_grafana_dashboards:
 pmm_server_dashboards:
   - src: "{{ playbook_dir }}/pmm-dashboards/slow_queries_real_time.json"
     datasources: { FugqTr57z: prometheus, PDEE91DDB90597936: grafana-clickhouse-datasource }
+  # Version 2, for pmm-custom-queries/v2: built with the same two data sources.
+  - src: "{{ playbook_dir }}/pmm-dashboards/slow_queries_real_time_v2.json"
+    datasources: { FugqTr57z: prometheus, PDEE91DDB90597936: grafana-clickhouse-datasource }
 
 # sysbench, on demand (sysbench.yml): rate, size and test are the sysbench role's defaults.
 sysbench_mysql_host: "{{ groups['mysql'][0] }}"
