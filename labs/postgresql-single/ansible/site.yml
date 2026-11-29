@@ -62,6 +62,8 @@
       when: "'postgresql' in group_names"
     - role: node_exporter # for Prometheus; its textfile collector will read the backup scripts' metrics
       when: "'postgresql' in group_names"
+    - role: postgresql_wal_monitor # the WAL archiving monitor from dba-ops-scripts, after node_exporter: it writes into its folder
+      when: "'postgresql' in group_names"
 
 # From here on the steps need both servers: PMM must be running before a server registers with it,
 # and the shop's data must be there before the application starts.
