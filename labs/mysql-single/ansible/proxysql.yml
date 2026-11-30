@@ -1,0 +1,51 @@
+---
+# ProxySQL: proxysql-1, -2 and -3 behind the internal load balancer proxysql.lab.internal:3306, only while they exist
+# (terraform apply -var proxysql=true). site.yml runs this at the end, after the replica; it also runs on its own:
+#   ansible-playbook proxysql.yml              # install or upgrade, PMM, Dolphie; config and check; the application
+#   ansible-playbook proxysql.yml -t config    # only a changed proxysql.cnf (roles/proxysql/templates/proxysql.cnf.j2)
+# The install runs on every node at once. The config runs one node at a time: a node that fails its check stops the
+# run, and the other two keep serving. Without ProxySQL nodes its plays find no hosts and end at once.
+
+- name: Wait for the ProxySQL nodes (right after terraform apply they may still be booting)
+  hosts: proxysql
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+      tags: always
+
+# site.yml installs the nodes in its first play, next to MySQL, and registers them with PMM next to MySQL: it skips
+# this play (proxysql_installed_by_site). A new node also starts here for the first time.
+- name: Install ProxySQL, PMM and Dolphie on every node at once
+  hosts: "{{ 'none' if proxysql_installed_by_site | default(false) else 'proxysql' }}"
+  become: true
+  tags: install
+  roles:
+    - common
+    - proxysql
+    - mysql_tools # Dolphie, on ProxySQL's admin interface
+    - pmm_client
+
+- name: ProxySQL's configuration, one node at a time
+  hosts: proxysql
+  become: true
+  gather_facts: false
+  serial: 1
+  tags: config
+  tasks:
+    - name: Load a changed proxysql.cnf and check the node
+      ansible.builtin.import_role:
+        name: proxysql
+        tasks_from: config.yml
+
+# Last: the application's way in. With ProxySQL the sportsbook connects to the load balancer (group_vars/pmm_server.yml):
+# on a new lab this starts it, on a lab that just got ProxySQL it moves it over (a restart of the sportsbook).
+- name: The sportsbook through ProxySQL
+  hosts: "{{ 'pmm_server' if groups['proxysql'] | default([]) | length > 0 else 'none' }}"
+  become: true
+  tags: install
+  tasks:
+    - name: Start the sportsbook application, or point it at ProxySQL
+      ansible.builtin.import_role:
+        name: sportsbook

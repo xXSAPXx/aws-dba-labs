@@ -79,6 +79,7 @@
     group: root
     mode: "0644"
   loop: "{{ common_dnf_options | dict2items }}"
+  when: ansible_facts['os_family'] == 'RedHat'
 
 # The first downloads of a new server try again instead of failing. A new NAT gateway drops packets on and
 # off for its first minutes, also after one connection got through: a server behind it reached the internet,
@@ -92,6 +93,7 @@
   until: common_epel_install is success
   retries: "{{ common_download_retries }}"
   delay: "{{ common_download_delay }}"
+  when: ansible_facts['os_family'] == 'RedHat'
 
 - name: Install admin tools
   ansible.builtin.dnf:
@@ -101,3 +103,37 @@
   until: common_packages_install is success
   retries: "{{ common_download_retries }}"
   delay: "{{ common_download_delay }}"
+  when: ansible_facts['os_family'] == 'RedHat'
+
+
+# Ubuntu (the ProxySQL nodes). Packages change only through the playbook, as on the Rocky servers: Ubuntu's own
+# daily updates are switched off. They also run right after the first boot and hold apt's lock for minutes.
+- name: Ubuntu
+  when: ansible_facts['os_family'] == 'Debian'
+  block:
+    # Exit code 2: done, with warnings it recovered from (e.g. a deprecated setting in the image).
+    - name: Wait until the first boot's setup (cloud-init) is done
+      ansible.builtin.command: cloud-init status --wait
+      register: common_cloud_init
+      changed_when: false
+      failed_when: common_cloud_init.rc not in [0, 2]
+
+    - name: Switch off Ubuntu's automatic package updates
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [apt-daily.timer, apt-daily-upgrade.timer, unattended-upgrades.service]
+
+    # lock_timeout: an update that started before the timers went off still finishes first.
+    - name: Install admin tools
+      ansible.builtin.apt:
+        name: "{{ common_packages_ubuntu }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 600
+      register: common_packages_install
+      until: common_packages_install is success
+      retries: "{{ common_download_retries }}"
+      delay: "{{ common_download_delay }}"

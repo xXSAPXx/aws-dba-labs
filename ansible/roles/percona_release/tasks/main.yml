@@ -10,3 +10,15 @@
   until: percona_release_install is success
   retries: 10
   delay: 15
+  when: ansible_facts['os_family'] == 'RedHat'
+
+# Ubuntu (the ProxySQL nodes): the same tool as a .deb, which brings its own dependencies (gnupg, curl).
+- name: Install the percona-release repository tool (Ubuntu)
+  ansible.builtin.apt:
+    deb: https://repo.percona.com/apt/percona-release_latest.generic_all.deb
+    state: present
+  register: percona_release_install_deb
+  until: percona_release_install_deb is success
+  retries: 10
+  delay: 15
+  when: ansible_facts['os_family'] == 'Debian'

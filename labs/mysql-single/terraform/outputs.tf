@@ -11,6 +11,16 @@ output "mysql_replica_internal_ip" {
   description = "mysql-replica's private IP; null without a replica (var.mysql_replica)"
 }
 
+# ProxySQL (var.proxysql): the applications' way in, and the nodes. Null / empty without ProxySQL.
+output "proxysql_endpoint" {
+  value       = var.proxysql ? "proxysql.${local.lab_dns_zone}:3306" : null
+  description = "The internal load balancer in front of proxysql-1..3, as the applications connect to it"
+}
+
+output "proxysql_internal_ips" {
+  value = local.proxysql_node_ips
+}
+
 output "pmm_server_public_ip" {
   value = module.pmm_server.pmm_server_public_ip
 }

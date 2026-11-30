@@ -39,3 +39,17 @@ Host mysql-replica
     ServerAliveCountMax 4
     ProxyJump mysql-pmm
 %{ endif ~}
+%{ for name, ip in proxysql_nodes ~}
+
+Host ${name}
+    HostName ${ip}
+    User ${proxysql_ssh_user}
+%{ if ssh_private_key_path != null ~}
+    IdentityFile "${ssh_private_key_path}"
+%{ endif ~}
+    UserKnownHostsFile ~/.ssh/aws-mysql-single_known_hosts
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 15
+    ServerAliveCountMax 4
+    ProxyJump mysql-pmm
+%{ endfor ~}

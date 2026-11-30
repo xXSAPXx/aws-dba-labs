@@ -32,6 +32,11 @@ prometheus_grafana_node_exporter_skip: []
 #   - { name: sportsbook-workload, targets: ["10.0.1.12:9312"] }
 prometheus_grafana_static_jobs: []
 
+# Exporters on some of the lab's servers, found like node_exporter (EC2 discovery) by their Name tag (wildcards
+# allowed), one job each. A matching server that comes later is scraped by itself; none found, no targets. Example:
+#   - { name: proxysql, port: 6070, names: ["proxysql-*"] }
+prometheus_grafana_ec2_jobs: []
+
 # Dashboards: JSON files on the Ansible machine, provisioned into Grafana's folder "Lab". Edits in the UI are
 # allowed and kept, until the playbook brings a changed file.
 prometheus_grafana_dashboards: []
