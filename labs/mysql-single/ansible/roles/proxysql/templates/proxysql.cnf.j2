@@ -1,0 +1,144 @@
+# Managed by Ansible (role: proxysql). Re-running the playbook overwrites manual changes.
+# Production's proxysql.cnf, as it is, with the lab's servers, users and passwords, and the lab's replication lag
+# limit ({{ proxysql_max_replication_lag }} s; production: 60). Plain-text passwords, as in production.
+# ProxySQL reads this file on its first start only (no proxysql.db yet). After that the playbook loads a changed file
+# with reload-from-config.sql, without a restart, as the company's Jenkins job does.
+# Kept as production has them: set_query_lock_on_hostgroup=true and eventslog_default_log=true load as 0 (they are
+# numbers, and ProxySQL reads true as 0), so the session lock and the query log are off. See the README.
+datadir="/var/lib/proxysql"
+admin_variables=
+{
+    admin_credentials="admin:{{ proxysql_admin_password }}"
+    mysql_ifaces="0.0.0.0:6032"
+    restapi_enabled=true
+    restapi_port=6070
+    prometheus_memory_metrics_interval=30
+}
+
+mysql_variables=
+{
+    threads=4
+    max_connections=4096
+    default_query_delay=0
+    default_query_timeout=36000000
+    have_compress=true
+    poll_timeout=2000
+    interfaces="0.0.0.0:3306;/tmp/proxysql.sock"
+    default_schema="information_schema"
+    stacksize=1048576
+    server_version="8.0.29"
+    connect_timeout_server=10000
+    monitor_history=60000
+    monitor_connect_interval=200000
+    monitor_connect_timeout=2000
+    monitor_ping_interval=200000
+    monitor_ping_max_failures=5
+    monitor_ping_timeout=3000
+    ping_interval_server_msec=10000
+    ping_timeout_server=1000
+    commands_stats=true
+    sessions_sort=true
+    monitor_username="{{ proxysql_monitor_username }}"
+    monitor_password="{{ proxysql_monitor_password }}"
+    set_query_lock_on_hostgroup=true
+    log_unhealthy_connections=false
+    eventslog_format=2
+    eventslog_filename="/var/lib/proxysql/query.log"
+    eventslog_filesize=1073741824
+    eventslog_default_log=true
+    max_allowed_packet=1073741824
+    wait_timeout=3600000
+    verbose_query_error=false
+    monitor_slave_lag_when_null=61
+}
+
+# Hostgroup 1 writes: the source. Hostgroup 2 reads: the replica, and the source with a small weight, which takes the
+# reads alone when the replica lags or is gone. Production has two replicas and a third one OFFLINE_HARD.
+mysql_servers =
+(
+    {
+        hostname="{{ proxysql_source_host }}",
+        hostgroup_id=1,
+        port=3306,
+        weight=1,
+        comment="Write Group",
+        use_ssl=0,
+        status="ONLINE"
+    },
+    {
+        hostname="{{ proxysql_source_host }}",
+        hostgroup_id=2,
+        port=3306,
+        weight=100,
+        comment="Read Group",
+        use_ssl=0,
+        status="ONLINE"
+    },
+    {
+        hostname="{{ proxysql_replica_host }}",
+        hostgroup_id=2,
+        port=3306,
+        weight=1000,
+        comment="Read Group",
+        max_replication_lag={{ proxysql_max_replication_lag }},
+        status="ONLINE"
+    }
+)
+
+mysql_users =
+(
+{% for user in proxysql_users %}
+    { username = "{{ user.username }}" , password = "{{ user.password }}" , default_hostgroup = 1 , active = 1 }{{ "," if not loop.last else "" }}
+{% endfor %}
+)
+
+# Production's rules. 15 and 17 name production's services; here the sportsbook's users that do the same:
+#   15: a service reading the member tables     ->  sb_app, players
+#   17: a consumer, everything to the source    ->  sb_feed
+mysql_query_rules =
+(
+
+    {
+        rule_id=10
+        active=1
+        match_digest="^SELECT .* FOR UPDATE"
+        destination_hostgroup=1
+        apply=1
+    },
+    {
+        rule_id=15
+        active=1
+        username="sb_app"
+        match_digest="^select\\s*\\*\\s*from\\s*?(players)?"
+        destination_hostgroup=1
+        apply=1
+    },
+    {
+        rule_id=17
+        active=1
+        username="sb_feed"
+        destination_hostgroup=1
+        apply=1
+    },
+    {
+        rule_id=20
+        active=1
+        match_digest="^SELECT .*"
+        destination_hostgroup=2
+        apply=1
+    },
+    {
+        rule_id=30
+        active=1
+        match_digest="^\(SELECT .*"
+        destination_hostgroup=2
+        apply=1
+    },
+    {
+        rule_id=40
+        active=1
+        match_digest="^CALL get*"
+        destination_hostgroup=2
+        apply=1
+    }
+)

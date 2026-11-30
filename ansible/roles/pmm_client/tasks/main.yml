@@ -7,6 +7,15 @@
   ansible.builtin.dnf:
     name: pmm-client
     state: present
+  when: ansible_facts['os_family'] == 'RedHat'
+
+# Ubuntu (the ProxySQL nodes): apt needs the new repository's package list first.
+- name: Install the PMM client (Ubuntu)
+  ansible.builtin.apt:
+    name: pmm-client
+    state: present
+    update_cache: true
+  when: ansible_facts['os_family'] == 'Debian'
 
 - name: Check whether this node is registered with the PMM server
   ansible.builtin.command: pmm-admin status

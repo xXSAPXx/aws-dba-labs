@@ -1,0 +1,21 @@
+# Managed by Ansible (role: proxysql).
+# sudo mysql: ProxySQL's admin interface on this node (its admin login works only from the node itself).
+# Dolphie (sudo -i dolphie) logs in with the same.
+[client]
+user=admin
+password={{ proxysql_admin_password }}
+host=127.0.0.1
+port=6032
+
+[mysql]
+prompt=ProxySQL Admin>\_
+
+# sudo mysql --defaults-group-suffix=_app: through ProxySQL's own port 3306 instead, the applications' way in, as
+# {{ proxysql_check_user.username }}. For example, to see where a statement goes.
+[client_app]
+user={{ proxysql_check_user.username }}
+password={{ proxysql_check_user.password }}
+port=3306
+
+[mysql_app]
+prompt=ProxySQL>\_

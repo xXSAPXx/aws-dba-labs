@@ -1,0 +1,87 @@
+---
+# Install: the package at a fixed version, on every node at once (site.yml's first play, or proxysql.yml). A new node
+# also starts here for the first time, from proxysql.cnf. Changes to the file on a running node are config.yml's job,
+# one node at a time (proxysql.yml).
+
+- name: Check that the lab set the passwords, the servers and the users
+  ansible.builtin.assert:
+    that:
+      - proxysql_admin_password | length > 0
+      - proxysql_monitor_password | length > 0
+      - proxysql_source_host | length > 0
+      - proxysql_replica_host | length > 0
+      - proxysql_users | length > 0
+      - proxysql_check_user.username is defined
+    fail_msg: proxysql_admin_password, proxysql_monitor_password, the hosts, proxysql_users and proxysql_check_user must be set (group_vars).
+    quiet: true
+
+- name: Add ProxySQL's apt repository ({{ proxysql_series }})
+  ansible.builtin.deb822_repository:
+    name: proxysql
+    types: deb
+    uris: "https://repo.proxysql.com/ProxySQL/proxysql-{{ proxysql_series }}/{{ ansible_facts['distribution_release'] }}/"
+    suites: ./
+    signed_by: "https://repo.proxysql.com/ProxySQL/proxysql-{{ proxysql_series }}/repo_pub_key"
+
+# The package enables the service but doesn't start it, so proxysql.cnf is in place before the first start. It is held:
+# an apt upgrade leaves it alone, and a new version comes only through proxysql_version.
+- name: Install ProxySQL {{ proxysql_version }}
+  ansible.builtin.apt:
+    name: "proxysql={{ proxysql_version }}"
+    update_cache: true
+    allow_change_held_packages: true
+  register: proxysql_package
+
+- name: Hold ProxySQL at its version
+  ansible.builtin.dpkg_selections:
+    name: proxysql
+    selection: hold
+
+- name: Install the mysql client (the admin interface, the reload and the check)
+  ansible.builtin.apt:
+    name: mysql-client
+    state: present
+
+# A node that has started once has its configuration in proxysql.db.
+- name: Look for ProxySQL's database
+  ansible.builtin.stat:
+    path: /var/lib/proxysql/proxysql.db
+  register: proxysql_db
+
+- name: A new node - the first start, from proxysql.cnf
+  when: not proxysql_db.stat.exists
+  block:
+    - name: Write proxysql.cnf
+      ansible.builtin.template:
+        src: proxysql.cnf.j2
+        dest: /etc/proxysql.cnf
+        owner: root
+        group: proxysql
+        mode: "0640"
+      no_log: true # plain-text passwords
+
+    - name: Write root's client settings (sudo mysql = the admin interface)
+      ansible.builtin.template:
+        src: root-my.cnf.j2
+        dest: /root/.my.cnf
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Start ProxySQL
+      ansible.builtin.systemd_service:
+        name: proxysql
+        state: started
+        enabled: true
+
+    - name: Wait for the admin interface
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 6032
+        timeout: 60
+
+# A new version on a running node: config.yml restarts it, one node at a time.
+- name: Note whether a new version waits for a restart
+  ansible.builtin.set_fact:
+    proxysql_restart_needed: "{{ proxysql_package is changed and proxysql_db.stat.exists }}"

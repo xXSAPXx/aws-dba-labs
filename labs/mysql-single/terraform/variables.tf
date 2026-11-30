@@ -84,6 +84,16 @@ variable "mysql_replica" {
   description = "Add mysql-replica: the same server type and disks as mysql-source, replicating from it."
 }
 
+# ProxySQL as in production: three nodes behind an internal load balancer, with the lab's private DNS zone
+# (proxysql.tf). terraform apply -var proxysql=true adds them, a plain terraform apply removes them again; MySQL is
+# not touched either way. Independent of the replica: removing the replica while ProxySQL runs is an incident drill.
+# The playbook installs and configures them (proxysql.yml).
+variable "proxysql" {
+  type        = bool
+  default     = false
+  description = "Add proxysql-1, -2 and -3 (Ubuntu 24.04) behind an internal NLB, and the private zone lab.internal."
+}
+
 variable "ssh_private_key_path" {
   type        = string
   default     = null

@@ -16,6 +16,10 @@ skip_name_resolve = ON
 # loose_: the first start (mysqld --initialize) runs before the component is installed and would abort on an
 # unknown option, leaving an unusable data directory; with loose_ it warns and goes on.
 loose_validate_password.policy = LOW
+# mysql_native_password: off by default in 8.4. On, as in production, where most applications (old PHP clients)
+# still log in with it, through ProxySQL. New accounts still get caching_sha2_password unless they name this plugin.
+# loose_, as for validate_password: an unknown option must never abort the first start.
+loose_mysql_native_password = ON
 
 #------------------------------------------------------------------------------
 # InnoDB

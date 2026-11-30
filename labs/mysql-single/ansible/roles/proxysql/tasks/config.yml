@@ -1,0 +1,58 @@
+---
+# Config: proxysql.cnf, loaded the company's way, then the node's check. proxysql.yml runs this one node at a time.
+
+- name: Write proxysql.cnf
+  ansible.builtin.template:
+    src: proxysql.cnf.j2
+    dest: /etc/proxysql.cnf
+    owner: root
+    group: proxysql
+    mode: "0640"
+  register: proxysql_cnf
+  no_log: true # plain-text passwords
+
+- name: Write root's client settings (sudo mysql = the admin interface)
+  ansible.builtin.template:
+    src: root-my.cnf.j2
+    dest: /root/.my.cnf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+# A new version (main.yml) needs a restart. A restart reads proxysql.db, not the file.
+- name: Start ProxySQL, or restart it for a new version
+  ansible.builtin.systemd_service:
+    name: proxysql
+    state: "{{ 'restarted' if proxysql_restart_needed | default(false) else 'started' }}"
+    enabled: true
+
+- name: Wait for the admin interface
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 6032
+    timeout: 60
+
+# The company's reload (files/reload-from-config.sql): for every module, runtime to memory, the file over memory,
+# memory to disk, disk to memory, memory to runtime. Settings that need a restart (threads, interfaces, stacksize)
+# wait for the next restart, as in production. Not a handler: it must run before the check below.
+- name: Load the changed proxysql.cnf, without a restart # noqa: no-handler
+  ansible.builtin.command:
+    cmd: mysql --batch --skip-comments
+    stdin: "{{ lookup('ansible.builtin.file', 'reload-from-config.sql') }}"
+  when: proxysql_cnf is changed
+  changed_when: true
+
+# Before the next node: this one takes a connection on its own port 3306 and MySQL answers. The SELECT goes to the
+# read hostgroup: mostly the replica, sometimes the source.
+- name: Check that the node serves on port 3306, through to MySQL
+  ansible.builtin.command: mysql --defaults-group-suffix=_app --batch --skip-column-names -e "SELECT @@hostname"
+  register: proxysql_check
+  until: proxysql_check.rc == 0
+  retries: 10
+  delay: 3
+  changed_when: false
+
+- name: Show which server answered
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: SELECT @@hostname answered by {{ proxysql_check.stdout }}"

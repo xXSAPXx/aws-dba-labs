@@ -23,32 +23,47 @@ liquibase_projects:
     parameters:
       sportsbook_scale: "{{ sportsbook_scale }}"
 
-# The sportsbook application: one user per part, each a member of its role.
+# The sportsbook application: one user per part, each a member of its role. With ProxySQL (terraform apply -var
+# proxysql=true) it connects as production's applications do, to the load balancer's name on port 3306; without, to
+# mysql-source directly. With ProxySQL it starts at the end of proxysql.yml, once ProxySQL serves.
+sportsbook_mysql_host: "{{ 'proxysql.' ~ lab_dns_zone if groups['proxysql'] | default([]) | length > 0 else groups['mysql'][0] }}"
 sportsbook_db:
-  app: { host: "{{ groups['mysql'][0] }}", user: sb_app, password: "{{ mysql_sb_app_password }}", database: sportsbook }
-  feed: { host: "{{ groups['mysql'][0] }}", user: sb_feed, password: "{{ mysql_sb_feed_password }}", database: sportsbook }
-  batch: { host: "{{ groups['mysql'][0] }}", user: sb_batch, password: "{{ mysql_sb_batch_password }}", database: sportsbook }
-  reporting: { host: "{{ groups['mysql'][0] }}", user: sb_reporting, password: "{{ mysql_sb_reporting_password }}", database: sportsbook }
-  support: { host: "{{ groups['mysql'][0] }}", user: sb_support, password: "{{ mysql_sb_support_password }}", database: sportsbook }
+  app: { host: "{{ sportsbook_mysql_host }}", user: sb_app, password: "{{ mysql_sb_app_password }}", database: sportsbook }
+  feed: { host: "{{ sportsbook_mysql_host }}", user: sb_feed, password: "{{ mysql_sb_feed_password }}", database: sportsbook }
+  batch: { host: "{{ sportsbook_mysql_host }}", user: sb_batch, password: "{{ mysql_sb_batch_password }}", database: sportsbook }
+  reporting: { host: "{{ sportsbook_mysql_host }}", user: sb_reporting, password: "{{ mysql_sb_reporting_password }}", database: sportsbook }
+  support: { host: "{{ sportsbook_mysql_host }}", user: sb_support, password: "{{ mysql_sb_support_password }}", database: sportsbook }
 # The probe: a heartbeat in its own database (probe) as sb_probe, from the application's side. A failed write is downtime.
-sportsbook_probe_targets:
-  - name: "{{ groups['mysql'][0] }}"
-    db: { host: "{{ groups['mysql'][0] }}", user: sb_probe, password: "{{ mysql_sb_probe_password }}", database: probe }
+# With ProxySQL, twice: mysql-source directly, and through the load balancer, the application's way. An outage on
+# only the second is ProxySQL's (or the load balancer's).
+sportsbook_probe_targets: >-
+  {{ [{'name': groups['mysql'][0],
+       'db': {'host': groups['mysql'][0], 'user': 'sb_probe', 'password': mysql_sb_probe_password, 'database': 'probe'}}]
+     + ([{'name': 'proxysql',
+          'db': {'host': sportsbook_mysql_host, 'user': 'sb_probe', 'password': mysql_sb_probe_password, 'database': 'probe'}}]
+        if groups['proxysql'] | default([]) | length > 0 else []) }}
 # The annotations (kick-offs, batch jobs, outages) go to the lab's Grafana.
 sportsbook_grafana_password: "{{ grafana_admin_password }}"
 
 # Prometheus and Grafana next to PMM: Prometheus finds this lab's servers by their Lab tag.
 prometheus_grafana_ec2_lab: mysql-single
 prometheus_grafana_admin_password: "{{ grafana_admin_password }}"
-# node_exporter runs on the MySQL servers (site.yml), not on this one.
+# node_exporter runs on the MySQL servers (site.yml), not on this one, nor on the ProxySQL nodes (PMM has their OS).
 prometheus_grafana_node_exporter: true
-prometheus_grafana_node_exporter_skip: "{{ groups['pmm_server'] }}" # the inventory names are the EC2 Name tags
+prometheus_grafana_node_exporter_skip: "{{ groups['pmm_server'] + ['proxysql-1', 'proxysql-2', 'proxysql-3'] }}" # the EC2 Name tags
 # The sportsbook on this server: its metrics (the sportsbook role's ports) and its dashboard, Lab: Sportsbook.
 prometheus_grafana_static_jobs:
   - { name: sportsbook-workload, targets: ["{{ private_ip }}:9312"] }
   - { name: sportsbook-probe, targets: ["{{ private_ip }}:9313"] }
+# ProxySQL's own metrics (its REST API, port 6070), as production's Grafana gets them: found by name, so the nodes
+# are scraped whenever they exist.
+prometheus_grafana_ec2_jobs:
+  - { name: proxysql, port: 6070, names: ["proxysql-*"] }
+# The company's two ProxySQL dashboards (grafana-dashboards repository, proxysql/), unchanged: empty without ProxySQL.
 prometheus_grafana_dashboards:
   - "{{ playbook_dir }}/../../../ansible/roles/sportsbook/files/sportsbook-dashboard.json"
+  - "{{ playbook_dir }}/grafana-dashboards/proxysql_fleet_overview.json"
+  - "{{ playbook_dir }}/grafana-dashboards/proxysql_detail_overview.json"
 
 # PMM's dashboards (pmm_server role): the company's slow query dashboard for the custom query in pmm-custom-queries,
 # as it is, in the Lab folder. Every run puts the file's version back if PMM's copy differs. The uids are the company PMM's

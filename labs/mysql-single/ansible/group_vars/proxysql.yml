@@ -1,0 +1,32 @@
+---
+# The ProxySQL nodes: proxysql-1, -2 and -3, only while they exist (terraform apply -var proxysql=true). Set up by
+# proxysql.yml as production's are: ProxySQL 3.0.2 and production's proxysql.cnf (role: proxysql) with the lab's
+# servers, users and passwords.
+
+# MySQL by its names in the lab's private zone, as production's file names its servers.
+proxysql_source_host: "mysql-source.{{ lab_dns_zone }}"
+proxysql_replica_host: "mysql-replica.{{ lab_dns_zone }}"
+# A replica more than 15 s behind gets no reads (production: 60 s). A stopped one reports no lag, which counts as
+# 61 s (monitor_slave_lag_when_null), so it is out at the next check too.
+proxysql_max_replication_lag: 15
+
+proxysql_monitor_password: "{{ mysql_proxysql_monitoring_password }}"
+
+# The sportsbook's users, with their MySQL passwords (group_vars/mysql.yml): the applications that come through
+# ProxySQL. Liquibase (sb_migrator), dba and sysbench connect to MySQL directly.
+proxysql_users:
+  - { username: sb_app, password: "{{ mysql_sb_app_password }}" }
+  - { username: sb_feed, password: "{{ mysql_sb_feed_password }}" }
+  - { username: sb_batch, password: "{{ mysql_sb_batch_password }}" }
+  - { username: sb_reporting, password: "{{ mysql_sb_reporting_password }}" }
+  - { username: sb_support, password: "{{ mysql_sb_support_password }}" }
+  - { username: sb_probe, password: "{{ mysql_sb_probe_password }}" }
+# The node's check before the next node, and sudo mysql --defaults-group-suffix=_app on the node.
+proxysql_check_user: { username: sb_probe, password: "{{ mysql_sb_probe_password }}" }
+
+# PMM: ProxySQL's admin interface on the node itself, with the admin login (the PMM client runs on the node).
+pmm_client_services:
+  - type: proxysql
+    name: "{{ inventory_hostname }}"
+    username: admin
+    password: "{{ proxysql_admin_password }}"

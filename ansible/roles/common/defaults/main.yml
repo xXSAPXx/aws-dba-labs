@@ -27,3 +27,18 @@ common_packages:
   - "{{ 'iotop-c' if ansible_facts['distribution_major_version'] | int >= 10 else 'iotop' }}" # iotop became iotop-c in EL10
   - telnet
   - vim
+
+# The same on Ubuntu (the ProxySQL nodes), under Ubuntu's names, plus what Ansible needs there: python3-venv for the
+# tools it installs into a Python virtualenv (Dolphie), python3-debian for its deb822_repository module.
+common_packages_ubuntu:
+  - bash-completion
+  - bat # the command is batcat
+  - dnsutils
+  - btop
+  - curl
+  - git
+  - iotop-c
+  - python3-debian
+  - python3-venv
+  - telnet
+  - vim

@@ -60,3 +60,22 @@ scrape_configs:
         regex: .+
         action: drop
 {% endif %}
+{% for job in prometheus_grafana_ec2_jobs %}
+
+  # {{ job.name }}: port {{ job.port }} on the lab's servers named {{ job.names | join(' or ') }}.
+  - job_name: {{ job.name }}
+    ec2_sd_configs:
+      - region: {{ prometheus_grafana_ec2_region }}
+        port: {{ job.port }}
+        refresh_interval: 60s
+        filters:
+          - name: tag:Lab
+            values: [{{ prometheus_grafana_ec2_lab }}]
+          - name: tag:Name
+            values: {{ job.names | to_json }}
+          - name: instance-state-name
+            values: [running]
+    relabel_configs:
+      - source_labels: [__meta_ec2_tag_Name]
+        target_label: instance
+{% endfor %}

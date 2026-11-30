@@ -1,0 +1,20 @@
+---
+# ProxySQL from its apt repository (Ubuntu), at a fixed version, configured the company's way: proxysql.cnf
+# (templates/proxysql.cnf.j2: production's file with the lab's servers, users and passwords) is read on the first
+# start, and every later change goes in with files/reload-from-config.sql, without a restart.
+
+proxysql_version: 3.0.2 # production's
+proxysql_series: 3.0.x # the repository: https://repo.proxysql.com/ProxySQL/proxysql-3.0.x/<Ubuntu release>/
+
+# Set by the lab (group_vars), required:
+proxysql_admin_password: "" # admin: the admin interface (port 6032), only from the node itself
+proxysql_monitor_username: proxysql_monitoring # the MySQL user ProxySQL's monitor logs in with
+proxysql_monitor_password: ""
+proxysql_source_host: "" # the MySQL source, by DNS name: hostgroup 1 (writes) and 2 (reads, weight 100)
+proxysql_replica_host: "" # the replica, by DNS name: hostgroup 2 (reads, weight 1000)
+proxysql_max_replication_lag: 15 # seconds behind the source before the replica gets no reads; production: 60
+# The application's users, with their MySQL passwords, all on hostgroup 1 unless a query rule says otherwise:
+#   - { username: sb_app, password: "..." }
+proxysql_users: []
+# The user the node's check logs in with on port 3306 (one of proxysql_users): { username: ..., password: ... }
+proxysql_check_user: {}

@@ -2,7 +2,7 @@
 
 A single Percona Server for MySQL 8.4 server in a private subnet, monitored by PMM 3, under the production traffic of a simulated sportsbook: players betting on live matches, an odds feed, and the back office's batch jobs. It is built for practising backups: XtraBackup full and incremental backups, MySQL Shell dumps and binlog backups, with a local backup disk and an S3 bucket. The tools are installed; taking the backups is yours to do.
 
-A replica is there on demand, only for the tests that need one: see [A replica, on demand](#a-replica-on-demand). ProxySQL comes later.
+A replica is there on demand, only for the tests that need one: see [A replica, on demand](#a-replica-on-demand). So is ProxySQL, set up as in production: see [ProxySQL, on demand](#proxysql-on-demand).
 
 ## What it deploys
 
@@ -47,7 +47,7 @@ ansible-playbook site.yml
 `terraform apply` also writes the SSH config (`~/.ssh/aws-mysql-single.conf`) and the Ansible inventory (`ansible/inventory.ini`). The playbook:
 - installs MySQL, PMM and the tools, and generates the lab passwords into `ansible/credentials/`;
 - registers MySQL in PMM;
-- builds the sportsbook database with Liquibase. The first run also generates its data (about 1 GB), which runs in the background while MySQL registers with PMM;
+- builds the sportsbook database with Liquibase as soon as MySQL is ready. The first run also generates its data (about 1 GB, 5 minutes), in the background while PMM, Prometheus and Grafana are set up and MySQL registers with PMM;
 - starts the sportsbook application.
 
 ## Connect
@@ -68,10 +68,13 @@ ssh mysql-source             # MySQL, through the jump host
 | `pmm` | the server itself | read statistics, for PMM | `mysql_pmm_password` |
 | `backup` | the server itself (socket) | what XtraBackup needs and no more | `mysql_backup_password` |
 | `sb_migrator` | the PMM server | owns the `sportsbook` database, runs its migrations | `mysql_sb_migrator_password` |
-| `sb_app`, `sb_feed`, `sb_batch`, `sb_reporting`, `sb_support` | the PMM server | their role's privileges in `sportsbook` ([who may do what](../../schema/sportsbook/README.md#who-may-do-what)) | `mysql_sb_<name>_password` |
-| `sb_probe` | the PMM server | the `probe` database only: the availability probe's heartbeat | `mysql_sb_probe_password` |
+| `sb_app`, `sb_feed`, `sb_batch`, `sb_reporting`, `sb_support` | the VPC: the PMM server, or ProxySQL | their role's privileges in `sportsbook` ([who may do what](../../schema/sportsbook/README.md#who-may-do-what)) | `mysql_sb_<name>_password` |
+| `sb_probe` | the VPC | the `probe` database only: the availability probe's heartbeat | `mysql_sb_probe_password` |
+| `proxysql_monitoring` | the VPC | `REPLICATION CLIENT` only: ProxySQL's monitor (connect, ping, replication lag) | `mysql_proxysql_monitoring_password` |
 
-`skip_name_resolve` is on, so accounts are matched by IP: everyone but `root`, `pmm` and `backup` logs in only from the PMM server's private IP.
+`skip_name_resolve` is on, so accounts are matched by IP. The application's users and ProxySQL's monitor log in from the VPC (`10.0.1.0/24`), so through ProxySQL as well. `root`, `pmm` and `backup` log in from the server itself; everyone else only from the PMM server's private IP.
+
+As in production, the application's users log in with `mysql_native_password` (old PHP clients), except `sb_reporting`, which uses `caching_sha2_password` like a newer application. MySQL 8.4 has that plugin off by default; `lab.cnf` turns it on.
 
 ### Prometheus and Grafana
 
@@ -83,7 +86,7 @@ Next to PMM on `mysql-pmm`, in Docker (one Compose project in `/opt/prometheus-g
 | Prometheus 3.15 | `prometheus_url`: `http://<pmm public IP>:9090` | none; only your IP reaches it |
 
 - **Prometheus** scrapes every 15 s and keeps 1 day: itself, Grafana, node_exporter (job `node`), and the sportsbook's workload and probe on `mysql-pmm` (jobs `sportsbook-workload` and `sportsbook-probe`). No alert rules yet.
-- **The lab's servers** are found through the EC2 API by their `Lab` tag (EC2 service discovery): no IP in the configuration, and a new server (a replica) is scraped by itself. The `node` job takes every server found except the PMM server, which runs no node_exporter, and labels each with its EC2 `Name` (`instance="mysql-source"`). *Status → Service discovery* shows every server found and which ones a job drops. The PMM server's IAM role (`mysql-single-monitoring`) may only list the instances.
+- **The lab's servers** are found through the EC2 API by their `Lab` tag (EC2 service discovery): no IP in the configuration, and a new server (a replica) is scraped by itself. The `node` job takes every server found except the PMM server and the ProxySQL nodes, which run no node_exporter, and labels each with its EC2 `Name` (`instance="mysql-source"`). The `proxysql` job reads ProxySQL's own metrics from the nodes named `proxysql-*`, whenever they exist ([ProxySQL, on demand](#proxysql-on-demand)). *Status → Service discovery* shows every server found and which ones a job drops. The PMM server's IAM role (`mysql-single-monitoring`) may only list the instances.
 - **node_exporter** on `mysql-source` (EPEL package `node-exporter`, service `prometheus-node-exporter`, port 9100): the server's CPU, memory, disks and network, and through its textfile collector every `*.prom` file in **`/var/lib/node_exporter/textfile_collector`**, the directory your backup scripts write their metrics to. A metric line's own `instance` label shows up as `exported_instance`; the target's `instance` is the server's name. The mysqld exporter comes later; PMM has MySQL's metrics.
 - **Grafana** has Prometheus as its data source, and the dashboard **Lab → Lab: Sportsbook**: the database's availability as the application sees it, and the sportsbook's traffic ([the dashboard](../../tools/sportsbook/README.md#the-dashboard)). The lab's dashboards come from files (`prometheus_grafana_dashboards`); edits in Grafana are kept until the file in the repo changes. The sportsbook marks outages, kick-offs and batch jobs on it.
 - On the server: `docker logs prometheus`, `docker logs grafana`. Changes to the configuration belong in the role (`ansible/roles/prometheus_grafana`): the playbook overwrites them, checks `prometheus.yml` with `promtool` and restarts what changed.
@@ -155,6 +158,7 @@ The settings are in `/etc/my.cnf.d/lab.cnf`, sized from the server's RAM and com
 | Temporary tables | `temptable_max_ram` about 1/16 of the RAM (192 MB), instead of 8.4's default of at least 1 GB, which stalled a 2 GB server |
 | Durability | `innodb_flush_log_at_trx_commit = 1` and `sync_binlog = 1` |
 | Password policy | `validate_password` on, policy `LOW`: 8 characters or more. MEDIUM (the default) also requires a digit, both cases and a special character, which the generated passwords may lack |
+| Logins | `mysql_native_password` on, as in production (off by default in 8.4): the application's users log in with it. New accounts still get `caching_sha2_password` |
 
 PMM's Query Analytics reads the statements from the Performance Schema.
 
@@ -222,6 +226,87 @@ A plain `terraform apply` removes it again, and only it. PMM then keeps `mysql-r
 TLS: the connection is encrypted, and the source refuses `repl` without TLS. The replica does not check the source's certificate, so a rebuilt source needs nothing copied to its replicas.
 
 A replica that is replicating already is left alone. To build it again from a newer backup, remove it and add it again. Its own backups, if you run the scripts there, go to `s3://<bucket>/mysql/mysql-replica` (`$BACKUP_S3` on the replica).
+
+## ProxySQL, on demand
+
+As in production: ProxySQL 3.0.2 on three nodes behind an internal TCP load balancer, and the application connects to the load balancer's name on port 3306. It is off by default.
+
+```bash
+cd labs/mysql-single/terraform
+terraform apply -var mysql_replica=true -var proxysql=true   # with the replica: ProxySQL sends the reads there
+cd ../ansible
+ansible-playbook site.yml      # ends with the replica (replica.yml), ProxySQL (proxysql.yml), the sportsbook through it
+ssh proxysql-1
+```
+
+`site.yml` installs and first starts the ProxySQL nodes in its first play, next to MySQL, and registers them with PMM while the sportsbook's data loads. Only their configuration check and the application's start wait until the end, after the replica, so ProxySQL adds little to the deploy time.
+
+A plain `terraform apply` removes the nodes, the load balancer and the DNS zone again. Removing only the replica (`terraform apply -var proxysql=true`) keeps ProxySQL running, as an incident drill: the replica's name stops resolving and the source takes all the reads.
+
+**What Terraform adds** (`terraform/proxysql.tf`):
+- **`proxysql-1` and `proxysql-3` in us-east-1a, `proxysql-2` in us-east-1b:** Ubuntu 24.04 (production: 22.04), t3.small, a 10 GB disk.
+- **An internal NLB, `proxysql.lab.internal:3306`,** forwarding to 3306 on the nodes. Production has a GCP internal passthrough load balancer here.
+  - Health check: TCP on 3306 every 5 s. A node that fails it twice gets no new connections.
+  - Cross-zone: the three nodes share the traffic evenly.
+  - Idle connections are dropped after 600 s, GCP's default; AWS's own default is 350 s.
+- **A private DNS zone `lab.internal`,** only in the lab's VPC: `mysql-source`, `mysql-replica` (while it exists) and `proxysql`. ProxySQL connects to MySQL by these names, as production's file names its servers.
+- **A security group:**
+  - 3306 is open to the VPC;
+  - 6070 (the metrics) only to the PMM server;
+  - SSH goes through the jump host;
+  - 6032 (the admin interface) stays closed, since its admin login works only on the node itself.
+
+**The configuration, the company's way.** `ansible/roles/proxysql/templates/proxysql.cnf.j2` is production's `proxysql.cnf`, unchanged except for:
+- **The servers:**
+  - hostgroup 1 (writes) is `mysql-source`;
+  - hostgroup 2 (reads) is the replica (weight 1000) and the source (weight 100), which takes all the reads when the replica lags or is gone.
+
+  Production has two replicas, and a third one `OFFLINE_HARD`.
+- **`max_replication_lag` 15 s,** where production has 60 s. A stopped replica reports no lag, which counts as 61 s (`monitor_slave_lag_when_null`), so it is out at the next check, within about 10 s.
+- **The users:** the sportsbook's, with their MySQL passwords, in plain text as in production.
+- **The two user rules:**
+  - rule 15 (a service reading the member tables, to the source) becomes `sb_app` reading `players`;
+  - rule 17 (a consumer whose statements all go to the source) becomes `sb_feed`.
+
+**Two of the file's settings are off, here as in production.** `set_query_lock_on_hostgroup=true` and `eventslog_default_log=true` are numbers in ProxySQL, not true/false settings, and it reads `true` as 0. So the session lock is off (its default is on), and nothing goes to the query log. The lab keeps production's file as it is until that is decided; `=1` turns them on. The file's other `true` settings are true/false settings and work. To see them on a node:
+```sql
+SELECT * FROM runtime_global_variables WHERE variable_name IN ('mysql-set_query_lock_on_hostgroup', 'mysql-eventslog_default_log');
+```
+
+ProxySQL reads the file on its first start only. After that, a changed file goes in as the company's Jenkins job does it, without a restart: `roles/proxysql/files/reload-from-config.sql`, from the ProxySQL notes in select-star-from-brain. For every module it saves runtime to memory, then runs `LOAD … FROM CONFIG`, memory to disk, disk to memory, and memory to runtime. `LOAD … FROM CONFIG` only adds and replaces rows: a row deleted from the file stays in ProxySQL.
+
+```bash
+ansible-playbook proxysql.yml               # install (or upgrade), PMM, Dolphie, config, check, then the sportsbook
+ansible-playbook proxysql.yml -t config     # only a changed proxysql.cnf
+```
+
+**The install runs on every node at once; the config one node at a time.** After its config, each node must answer a `SELECT` on its own port 3306, through to MySQL, before the next one starts. A node that fails stops the run, and the other two keep serving. ProxySQL is held at its version; changing `proxysql_version` installs the new one everywhere and restarts the nodes one at a time. A restarted node only gets new connections: the application's open connections stay on the other nodes until they reconnect. A config load keeps every connection.
+
+**On a node** (`ssh proxysql-1`):
+```bash
+sudo mysql                                    # ProxySQL's admin interface (admin, from /root/.my.cnf)
+sudo mysql --defaults-group-suffix=_app       # through ProxySQL's port 3306 as sb_probe: where does a statement go?
+sudo -i dolphie                               # Dolphie on the admin interface
+sudo tail -f /var/lib/proxysql/proxysql.log   # ProxySQL's log
+```
+
+**The query log** would write every query as JSON to `/var/lib/proxysql/query.log.NNNNNNNN`, a new file every 1 GB. With `eventslog_default_log` off (above), the file stays empty. Turned on, it wrote about 11 MB a minute per node at the sportsbook's load. Nothing deletes the old files, so the 10 GB disk would be full in about 8 hours.
+
+**Monitoring:**
+- **PMM:** each node as a ProxySQL service (`pmm-admin add proxysql`, with the admin login), with PMM's ProxySQL dashboards.
+- **Grafana:** ProxySQL's built-in Prometheus metrics (its REST API, `http://<node>:6070/metrics`, no login), read by the `proxysql` job.
+  - It has the company's two dashboards, **Lab → ProxySQL Fleet Overview** and **Lab → ProxySQL Host Statistics** (`ansible/grafana-dashboards/`). Their panels and queries are the grafana-dashboards repository's; only the saved datasource and job are the lab's.
+  - Host Statistics' three Cluster panels stay empty. Cluster is off, and the metric names those panels use (`pulled_proxysql_servers_total` and two more) aren't among the metrics 3.0.2 exports.
+  - Without ProxySQL they are there too, empty.
+- **The probe** checks twice: `mysql-source` directly, and `proxysql` through the load balancer. An outage only on `proxysql` is ProxySQL's or the load balancer's.
+
+**The application** connects to `proxysql.lab.internal:3306` while ProxySQL exists, and to `mysql-source` directly otherwise. Liquibase (`sb_migrator`), `dba` and sysbench always connect directly.
+
+**Cost:** about $0.10 per hour more while it runs, plus $0.05 for the replica:
+- three t3.small, $0.062;
+- the load balancer, about $0.03;
+- 30 GB of gp3, under $0.01;
+- the DNS zone, $0.50 a month, or nothing if it's deleted within 12 hours.
 
 ## Destroy
 
@@ -321,6 +406,33 @@ The same day, a second deploy load-tested the low-risk version of the queries ag
 - **During the incident:** the lock-waits query took 52 ms, against 106–149 ms for the first version. The slow-statements query took 5 ms.
 - **sysbench** (32 threads, 300 transactions per second), in alternating 40 s windows with no monitoring, the new queries every second, or the first version every second (ten times PMM's rate): no measurable difference. The 99th percentile was 121–298 ms in every case.
 - **PMM** collected both metrics without an error. The blocker's transaction age came from `events_transactions_current`, up to 299 s.
+
+The deploy of 30 November 2026, with the replica and ProxySQL, took 19 min 32 s (Terraform 199 s, playbook 973 s) and checked ProxySQL 3.0.2:
+- **The file against runtime:** 36 of the file's 38 settings are in effect. `set_query_lock_on_hostgroup` and `eventslog_default_log` are 0 (see *ProxySQL, on demand*).
+- **Reads and writes:**
+  - The sportsbook's reads went to the replica and the source about 10 to 1, as the weights say.
+  - Its transactions, writes and `SELECT … FOR UPDATE` went to the source, and so did every `sb_feed` statement (rule 17).
+  - Rule 30 (`^\(SELECT`) loads as written.
+- **The users:** all six log in through ProxySQL, including `sb_reporting` (caching_sha2_password, without TLS).
+- **The replica:**
+  - `STOP REPLICA`: all three nodes took it out of the reads within 18 s, and put it back within 19 s of `START REPLICA`.
+  - 30 s behind (`SOURCE_DELAY = 30`): out at the first check over 15 s, back within 19 s after.
+  - The application had no errors in either.
+- **A node down** (`systemctl stop proxysql` on `proxysql-2`):
+  - Its clients reconnected to the other two within 2 s. The probe through ProxySQL measured a 0.273 s write outage.
+  - The regulatory report running on that node failed.
+  - The load balancer marked the node unhealthy within 15 s. Until then, one new connection to it was refused.
+  - Started again, it was healthy within 15 s, but it still had no clients a minute later.
+- **A bad change** (a typo in `sb_probe`'s password, and `sb_support` removed from the file):
+  - `proxysql-1` loaded it and failed its check after 30 s (`Access denied` from MySQL), and the run stopped there.
+  - `proxysql-2` and `-3` were not touched. `sb_support` was still in `proxysql-1`'s runtime.
+  - The next run, with the right file, repaired `proxysql-1` in 40 s.
+- **The two settings turned on, on one node** (at runtime only):
+  - The session lock gave no locked sessions and no error 9006. ProxySQL parses the sportsbook's `SET SESSION innodb_lock_wait_timeout = ?, max_execution_time = ?`.
+  - The query log wrote about 11 MB a minute.
+- **Monitoring:**
+  - Each node is in PMM as a ProxySQL service, and the three `proxysql` targets are up in Prometheus.
+  - Two metric names in Host Statistics had typos. They are fixed here and in the grafana-dashboards repository.
 
 Not tested yet:
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.

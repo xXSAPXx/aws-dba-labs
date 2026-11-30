@@ -32,15 +32,22 @@ mysql_databases:
   - sbtest # sysbench, on demand (sysbench.yml)
   - probe # the availability probe's heartbeat (sportsbook-probe)
 
+# The application's users log in from the PMM server, or through ProxySQL from its nodes (proxysql.yml): from the
+# VPC. The other users only from the PMM server.
+mysql_app_hosts: "{{ vpc_cidr_block }}"
+
 # The sportsbook's roles: their privileges are granted by the database migrations (schema/sportsbook/changes/0008-access.sql).
 mysql_roles:
-  - { name: sportsbook_app, members: ["sb_app@{{ mysql_pmm_server_ip }}"] }
-  - { name: sportsbook_feed, members: ["sb_feed@{{ mysql_pmm_server_ip }}"] }
-  - { name: sportsbook_batch, members: ["sb_batch@{{ mysql_pmm_server_ip }}"] }
-  - { name: sportsbook_reporting, members: ["sb_reporting@{{ mysql_pmm_server_ip }}"] }
-  - { name: sportsbook_support, members: ["sb_support@{{ mysql_pmm_server_ip }}"] }
+  - { name: sportsbook_app, members: ["sb_app@{{ mysql_app_hosts }}"] }
+  - { name: sportsbook_feed, members: ["sb_feed@{{ mysql_app_hosts }}"] }
+  - { name: sportsbook_batch, members: ["sb_batch@{{ mysql_app_hosts }}"] }
+  - { name: sportsbook_reporting, members: ["sb_reporting@{{ mysql_app_hosts }}"] }
+  - { name: sportsbook_support, members: ["sb_support@{{ mysql_app_hosts }}"] }
 
 # Users. The applications run on the PMM server: the sportsbook, sysbench, and your admin login dba.
+# As in production, most application users log in with mysql_native_password (old PHP clients); sb_reporting stays
+# on caching_sha2_password, like a newer application. MAX_USER_CONNECTIONS also counts ProxySQL's connections from
+# all three nodes.
 mysql_users:
   # The sportsbook: the migrations (Liquibase) own the database; the other users only get their role.
   - name: sb_migrator
@@ -48,31 +55,45 @@ mysql_users:
     password: "{{ mysql_sb_migrator_password }}"
     priv: "sportsbook.*:ALL,GRANT"
   - name: sb_app
-    host: "{{ mysql_pmm_server_ip }}"
+    host: "{{ mysql_app_hosts }}"
     password: "{{ mysql_sb_app_password }}"
+    native_password: true
     resource_limits: { MAX_USER_CONNECTIONS: 60 }
   - name: sb_feed
-    host: "{{ mysql_pmm_server_ip }}"
+    host: "{{ mysql_app_hosts }}"
     password: "{{ mysql_sb_feed_password }}"
+    native_password: true
     resource_limits: { MAX_USER_CONNECTIONS: 5 }
   - name: sb_batch
-    host: "{{ mysql_pmm_server_ip }}"
+    host: "{{ mysql_app_hosts }}"
     password: "{{ mysql_sb_batch_password }}"
+    native_password: true
     resource_limits: { MAX_USER_CONNECTIONS: 10 }
   - name: sb_reporting
-    host: "{{ mysql_pmm_server_ip }}"
+    host: "{{ mysql_app_hosts }}"
     password: "{{ mysql_sb_reporting_password }}"
     resource_limits: { MAX_USER_CONNECTIONS: 5 }
   - name: sb_support
-    host: "{{ mysql_pmm_server_ip }}"
+    host: "{{ mysql_app_hosts }}"
     password: "{{ mysql_sb_support_password }}"
+    native_password: true
     resource_limits: { MAX_USER_CONNECTIONS: 5 }
   # The availability probe: only its own database. CREATE: it creates its heartbeat table on the first run.
+  # 20 connections: with ProxySQL it probes directly and through the load balancer, and each node keeps its own.
   - name: sb_probe
-    host: "{{ mysql_pmm_server_ip }}"
+    host: "{{ mysql_app_hosts }}"
     password: "{{ mysql_sb_probe_password }}"
+    native_password: true
     priv: "probe.*:SELECT,INSERT,UPDATE,CREATE"
-    resource_limits: { MAX_USER_CONNECTIONS: 5 }
+    resource_limits: { MAX_USER_CONNECTIONS: 20 }
+  # ProxySQL's monitor (proxysql.yml): connects, pings and reads the replicas' lag (SHOW REPLICA STATUS), from the
+  # ProxySQL nodes. No data.
+  - name: proxysql_monitoring
+    host: "{{ mysql_app_hosts }}"
+    password: "{{ mysql_proxysql_monitoring_password }}"
+    native_password: true
+    priv: "*.*:REPLICATION CLIENT"
+    resource_limits: { MAX_USER_CONNECTIONS: 20 }
   # PMM: reads statistics, no data (PMM 3 documentation).
   - name: pmm
     host: localhost

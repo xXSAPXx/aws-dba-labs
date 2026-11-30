@@ -22,10 +22,13 @@
       ansible.builtin.wait_for_connection:
         timeout: 300
 
-# The two servers don't need each other for their own installation. With strategy "free" each one works
-# through its own list without waiting for the other at every step; the `when` picks each server's roles
-# by its group. On a new lab the PMM server starts at once; only the MySQL server waits for the NAT gateway.
-- name: Set up the PMM server and the MySQL server, each at its own pace
+# The servers don't need each other for their own installation. With strategy "free" each one works
+# through its own list without waiting for the others at every step; the `when` picks each server's roles
+# by its group. On a new lab the PMM server starts at once; the others wait for the NAT gateway.
+# The PMM server only installs what the data load needs here: PMM, Prometheus and Grafana come while the data
+# loads, so the load starts as soon as MySQL is ready. The ProxySQL nodes install and start here too; their
+# configuration and check come at the end (proxysql.yml), one node at a time.
+- name: Set up the servers, each at its own pace
   hosts: all
   become: true
   strategy: ansible.builtin.free
@@ -44,10 +47,6 @@
       when: "'pmm_server' in group_names"
       vars:
         liquibase_update_mode: background
-    - role: pmm_server
-      when: "'pmm_server' in group_names"
-    - role: prometheus_grafana # next to PMM, in Docker (which pmm_server installs)
-      when: "'pmm_server' in group_names"
     - role: mysql_client # the mysql client on the PMM server, the application side
       when: "'pmm_server' in group_names"
     # The MySQL servers: mysql-source, and mysql-replica while it exists (its replication is built at the end, replica.yml).
@@ -55,17 +54,20 @@
       when: "'mysql' in group_names or 'mysql_replica' in group_names"
     - role: mysql
       when: "'mysql' in group_names or 'mysql_replica' in group_names"
-    - role: mysql_tools # Dolphie
-      when: "'mysql' in group_names or 'mysql_replica' in group_names"
+    # The ProxySQL nodes (only with terraform apply -var proxysql=true): the package, and a new node's first start.
+    - role: proxysql
+      when: "'proxysql' in group_names"
+    - role: mysql_tools # Dolphie: on MySQL, and on ProxySQL's admin interface
+      when: "'mysql' in group_names or 'mysql_replica' in group_names or 'proxysql' in group_names"
     - role: node_exporter # for Prometheus; its textfile collector reads the backup scripts' metrics
       when: "'mysql' in group_names or 'mysql_replica' in group_names"
 
-# From here on the steps need both servers: PMM must be running before a server registers with it,
+# From here on the steps need each other: PMM must be running before a server registers with it,
 # and the sportsbook's data must be there before the application starts.
 
 # Only now that MySQL is configured: a restart for a changed lab.cnf would cut a running update off. The
-# update (on a new lab with the data generation: minutes) runs in the background while MySQL registers with
-# PMM, and the last play collects it.
+# update (on a new lab with the data generation: about 5 minutes) runs in the background while PMM, Prometheus
+# and Grafana are set up and the servers register with PMM; the application's play collects it.
 - name: Start the sportsbook's migrations and data in the background
   hosts: pmm_server
   become: true
@@ -77,8 +79,16 @@
       vars:
         liquibase_update_mode: background
 
-- name: Register the MySQL server with PMM
-  hosts: mysql
+- name: PMM, Prometheus and Grafana, while the sportsbook's data loads
+  hosts: pmm_server
+  become: true
+  roles:
+    - pmm_server
+    - prometheus_grafana # next to PMM, in Docker (which pmm_server installs)
+
+# The ProxySQL nodes too: they started in the first play.
+- name: Register the MySQL server and the ProxySQL nodes with PMM
+  hosts: mysql:proxysql
   become: true
   roles:
     - pmm_client
@@ -92,11 +102,21 @@
         name: liquibase
         tasks_from: finish.yml
 
+    # With ProxySQL the application connects through it, so it starts at the end of proxysql.yml, once ProxySQL serves.
     - name: Start the sportsbook application
       ansible.builtin.import_role:
         name: sportsbook
+      when: groups['proxysql'] | default([]) | length == 0
 
 # Last, once the source has its data: the replica, only while it exists (terraform apply -var mysql_replica=true).
 # Without one, its plays find no hosts and end at once.
 - name: Build the replica
   ansible.builtin.import_playbook: replica.yml
+
+# Then ProxySQL in front of the source and the replica, only while it exists (terraform apply -var proxysql=true):
+# its configuration and check one node at a time, and the application through it. The install was in the first
+# play. Without ProxySQL its plays find no hosts and end at once.
+- name: ProxySQL
+  ansible.builtin.import_playbook: proxysql.yml
+  vars:
+    proxysql_installed_by_site: true

@@ -21,6 +21,11 @@ mysql_sb_support_password: "{{ lookup('ansible.builtin.password', playbook_dir ~
 # The availability probe (sportsbook-probe): its own database, probe.
 mysql_sb_probe_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/mysql_sb_probe_password', length=24, chars=['ascii_letters', 'digits']) }}"
 
+# ProxySQL (proxysql.yml, only with ProxySQL): its admin login (admin, on each node itself), and the MySQL user its
+# monitor logs in with (proxysql_monitoring).
+proxysql_admin_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/proxysql_admin_password', length=24, chars=['ascii_letters', 'digits']) }}"
+mysql_proxysql_monitoring_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/mysql_proxysql_monitoring_password', length=24, chars=['ascii_letters', 'digits']) }}"
+
 # Size of the generated sportsbook data: 1 = 100,000 players and 1,000,000 bets (about 1.5 GB).
 # Used only when the data is first generated.
 sportsbook_scale: 1
