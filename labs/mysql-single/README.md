@@ -273,6 +273,16 @@ A plain `terraform apply` removes the nodes, the load balancer and the DNS zone 
 SELECT * FROM runtime_global_variables WHERE variable_name IN ('mysql-set_query_lock_on_hostgroup', 'mysql-eventslog_default_log');
 ```
 
+**Idle connections to MySQL are capped and recycled.** Production added this on 2 December 2026, because idle connections from ProxySQL piled up on the servers. ProxySQL pings its idle connections every 10 s (`ping_interval_server_msec`), so MySQL's `wait_timeout` never closes them.
+- **`free_connections_pct=5`:** each node keeps at most 5% of a server's `max_connections` idle, per hostgroup. The file sets no `max_connections`, so that is 5% of ProxySQL's default 1000: 50 idle connections per server and hostgroup, where the default 10% allowed 100. The source is in both hostgroups, so it gets up to 100 from each node.
+- **`connection_max_age_ms=1800000`:** a pooled connection older than 30 minutes is closed while no session is using it. In 3.0.2, a connection in regular use is not closed: when it passes the age, ProxySQL resets it, and the reset restarts its age ([#6169](https://github.com/sysown/proxysql/issues/6169), fixed in 3.0.12). So it closes the idle ones, which is what it is here for.
+
+To see the settings and the pool on a node:
+```sql
+SELECT * FROM runtime_global_variables WHERE variable_name IN ('mysql-free_connections_pct', 'mysql-connection_max_age_ms');
+SELECT hostgroup, srv_host, status, ConnUsed, ConnFree FROM stats_mysql_connection_pool;
+```
+
 ProxySQL reads the file on its first start only. After that, a changed file goes in as the company's Jenkins job does it, without a restart: `roles/proxysql/files/reload-from-config.sql`, from the ProxySQL notes in select-star-from-brain. For every module it saves runtime to memory, then runs `LOAD … FROM CONFIG`, memory to disk, disk to memory, and memory to runtime. `LOAD … FROM CONFIG` only adds and replaces rows: a row deleted from the file stays in ProxySQL.
 
 ```bash
@@ -435,5 +445,6 @@ The deploy of 30 November 2026, with the replica and ProxySQL, took 19 min 32 s 
   - Two metric names in Host Statistics had typos. They are fixed here and in the grafana-dashboards repository.
 
 Not tested yet:
+- **ProxySQL's idle connection limits** (`free_connections_pct`, `connection_max_age_ms`, added 2 December): the sportsbook never opens enough connections to reach 50 idle per server. A test needs a burst of a few hundred connections.
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
 - **Production's replica query:** it is installed with the replica, but none of the test's statements reached its limits (SELECT 180 s, `sb_reporting` 1000 s).
