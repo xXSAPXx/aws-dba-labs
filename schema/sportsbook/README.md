@@ -31,7 +31,7 @@ The same check after a restore shows whether the restored copy is consistent.
 
 ## Who may do what
 
-Each part of the application has a MySQL role; the privileges are granted to the roles by the migrations (`0008-access.sql`), so they are versioned with the schema. Ansible creates the roles, the users and their memberships, and makes each user's roles its default roles.
+Each part of the application has a MySQL role; the privileges are granted to the roles by the migrations (`0008-access.sql`, `0009-cdc-access.sql`), so they are versioned with the schema. Ansible creates the roles, the users and their memberships, and makes each user's roles its default roles.
 
 | User | Role | Privileges |
 |---|---|---|
@@ -41,6 +41,7 @@ Each part of the application has a MySQL role; the privileges are granted to the
 | `sb_batch` | `sportsbook_batch` | Batch jobs: read everything; settle bets, credit wallets, pay withdrawals, award bonuses, rebuild the leaderboard, delete expired sessions |
 | `sb_reporting` | `sportsbook_reporting` | Read only |
 | `sb_support` | `sportsbook_support` | Read everything; change a player's status and limits |
+| `debezium` | `sportsbook_cdc` | Change data capture: read `bets`, `bet_selections`, `payments` and `wallet_transactions` for its full copy. Its global privileges come from Ansible: `REPLICATION SLAVE` and `REPLICATION CLIENT` to read the binlog, which shows it every table's changes; `RELOAD` and `SHOW DATABASES` for the full copy |
 
 All of them may log in only from the PMM server's IP.
 

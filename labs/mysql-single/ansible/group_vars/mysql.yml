@@ -43,6 +43,7 @@ mysql_roles:
   - { name: sportsbook_batch, members: ["sb_batch@{{ mysql_app_hosts }}"] }
   - { name: sportsbook_reporting, members: ["sb_reporting@{{ mysql_app_hosts }}"] }
   - { name: sportsbook_support, members: ["sb_support@{{ mysql_app_hosts }}"] }
+  - { name: sportsbook_cdc, members: ["debezium@{{ mysql_pmm_server_ip }}"] }
 
 # Users. The applications run on the PMM server: the sportsbook, sysbench, and your admin login dba.
 # As in production, most application users log in with mysql_native_password (old PHP clients); sb_reporting stays
@@ -86,6 +87,14 @@ mysql_users:
     native_password: true
     priv: "probe.*:SELECT,INSERT,UPDATE,CREATE"
     resource_limits: { MAX_USER_CONNECTIONS: 20 }
+  # Change data capture (sportsbook-cdc on the PMM server): reads the binlog the way Debezium does and sends the bets'
+  # and the money's changes on. Debezium's documented privileges, except SELECT (for its full copy): only on the tables it
+  # captures, through its role (0009-cdc-access.sql). REPLICATION SLAVE still shows it every change on the server.
+  - name: debezium
+    host: "{{ mysql_pmm_server_ip }}"
+    password: "{{ mysql_debezium_password }}"
+    priv: "*.*:RELOAD,SHOW DATABASES,REPLICATION SLAVE,REPLICATION CLIENT"
+    resource_limits: { MAX_USER_CONNECTIONS: 3 }
   # ProxySQL's monitor (proxysql.yml): connects, pings and reads the replicas' lag (SHOW REPLICA STATUS), from the
   # ProxySQL nodes. No data.
   - name: proxysql_monitoring

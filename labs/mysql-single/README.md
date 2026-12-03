@@ -71,6 +71,7 @@ ssh mysql-source             # MySQL, through the jump host
 | `sb_app`, `sb_feed`, `sb_batch`, `sb_reporting`, `sb_support` | the VPC: the PMM server, or ProxySQL | their role's privileges in `sportsbook` ([who may do what](../../schema/sportsbook/README.md#who-may-do-what)) | `mysql_sb_<name>_password` |
 | `sb_probe` | the VPC | the `probe` database only: the availability probe's heartbeat | `mysql_sb_probe_password` |
 | `proxysql_monitoring` | the VPC | `REPLICATION CLIENT` only: ProxySQL's monitor (connect, ping, replication lag) | `mysql_proxysql_monitoring_password` |
+| `debezium` | the PMM server | change data capture: reads the binlog, and four tables for its full copy ([change data capture](#change-data-capture-on-demand)) | `mysql_debezium_password` |
 
 `skip_name_resolve` is on, so accounts are matched by IP. The application's users and ProxySQL's monitor log in from the VPC (`10.0.1.0/24`), so through ProxySQL as well. `root`, `pmm` and `backup` log in from the server itself; everyone else only from the PMM server's private IP.
 
@@ -318,6 +319,52 @@ sudo tail -f /var/lib/proxysql/proxysql.log   # ProxySQL's log
 - 30 GB of gp3, under $0.01;
 - the DNS zone, $0.50 a month, or nothing if it's deleted within 12 hours.
 
+## Change data capture, on demand
+
+`sportsbook-cdc` on `mysql-pmm` reads the binlog the way Debezium does:
+- It logs in as `debezium` and joins `mysql-source` as one more replica, with server ID `184054`.
+- It asks for the binlog after the GTIDs it already has, and counts the row changes of `bets`, `bet_selections`, `payments` and `wallet_transactions`.
+- There is no Kafka. It keeps its position (the offset, a GTID set) in `/var/lib/sportsbook-cdc/offset.json`, as Kafka Connect keeps it in its offsets topic.
+
+Ansible installs it; nothing starts it.
+
+```bash
+sudo systemctl start sportsbook-cdc
+journalctl -u sportsbook-cdc -f                # changes per table every 10 s, and how far behind it is
+sudo systemctl stop sportsbook-cdc             # the connector is down, as when Kafka Connect is
+sudo cat /var/lib/sportsbook-cdc/offset.json   # its position
+```
+
+- **The first start** makes a full copy of the four tables, with Debezium's defaults (`snapshot.mode=initial`, `snapshot.locking.mode=minimal`).
+  - It takes `FLUSH TABLES WITH READ LOCK` while it reads the binlog position and the tables' structure.
+  - Then it reads every row in one `REPEATABLE READ` snapshot.
+  - Behind a long-running statement, the lock waits up to 10 s (`snapshot.lock.timeout.ms`), and every write on the server waits with it. Then the copy fails.
+- **On the source** it is a `Binlog Dump GTID` thread of `debezium` in `SHOW PROCESSLIST`.
+- **Straight to MySQL,** never through ProxySQL, which can't carry a binlog stream.
+- **The user** has Debezium's documented privileges, except that `SELECT` is only on the four tables (`schema/sportsbook/changes/0009-cdc-access.sql`). That limits only the full copy: `REPLICATION SLAVE` shows it every change of every table on the server, `players` and `mysql.user` included.
+
+**The drill: a lost position.** A PostgreSQL replication slot holds the WAL until its connector comes back. MySQL keeps binlogs for `binlog_expire_logs_seconds` (3 days here), whether a stopped reader still needs them or not.
+1. Start the connector, let it run a minute, and stop it.
+2. Let the retention pass, in a minute instead of 3 days. As `dba` on `mysql-pmm`:
+   ```sql
+   SET GLOBAL binlog_expire_logs_seconds = 60;
+   FLUSH BINARY LOGS;   -- closes the current binlog, the one with the connector's position
+   -- a minute later:
+   FLUSH BINARY LOGS;   -- at the rotation, MySQL deletes the binlogs older than the retention
+   SET GLOBAL binlog_expire_logs_seconds = 259200;
+   ```
+   To check whether it can resume, with the `gtids` from its offset:
+   ```sql
+   SELECT GTID_SUBSET(@@GLOBAL.gtid_purged, '<gtids>') AS resumable,   -- 1: yes, 0: the position is lost
+          GTID_SUBTRACT(@@GLOBAL.gtid_purged, '<gtids>') AS lost;      -- the transactions it will never read
+   ```
+3. Start it again. It fails with the error a replica gets: `Cannot replicate because the source purged required binary logs ... the missing transactions are '...'`. The service stays failed. Debezium fails the same way.
+4. Recover: `sudo rm /var/lib/sportsbook-cdc/offset.json`, and start it. It makes a new full copy, then reads the binlog. Debezium does the same with `snapshot.mode=when_needed`, or after its offsets are deleted.
+   - The consumers get the tables' current rows, not the changes they missed.
+   - A row deleted in between never gets a delete event.
+
+With a replica running, check first that it is caught up: a stopped replica loses its position the same way. To keep the binlogs in S3, run the binlog backup script before step 2. Debezium can't read them from there.
+
 ## Destroy
 
 ```bash
@@ -445,6 +492,7 @@ The deploy of 30 November 2026, with the replica and ProxySQL, took 19 min 32 s 
   - Two metric names in Host Statistics had typos. They are fixed here and in the grafana-dashboards repository.
 
 Not tested yet:
+- **Change data capture** (`sportsbook-cdc`, added 3 December 2026) in the lab. On a local Percona Server 8.4.13 with a small copy of the four tables, these worked: the full copy, the binlog, a stop and resume, the lost position after the retention, the new full copy, and the lock timeout behind a 15 s statement.
 - **ProxySQL's idle connection limits** (`free_connections_pct`, `connection_max_age_ms`, added 2 December): the sportsbook never opens enough connections to reach 50 idle per server. A test needs a burst of a few hundred connections.
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
 - **Production's replica query:** it is installed with the replica, but none of the test's statements reached its limits (SELECT 180 s, `sb_reporting` 1000 s).
