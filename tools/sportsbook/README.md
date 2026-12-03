@@ -7,7 +7,7 @@ The Ansible role [`sportsbook`](../../ansible/roles/sportsbook/) installs it and
 - **`sportsbook-probe`** checks the database continuously and measures downtime and latency ([the probe](#the-probe)).
 - **`sportsbook-workload`** is the sportsbook's traffic.
 
-Both report to one Grafana dashboard, **Lab → Lab: Sportsbook** ([the dashboard](#the-dashboard)).
+Both report to one Grafana dashboard, **Lab → Lab: Sportsbook** ([the dashboard](#the-dashboard)). A third service, **`sportsbook-cdc`**, is installed but only started by hand ([change data capture](#change-data-capture)).
 
 ## Three kinds of traffic
 
@@ -116,6 +116,19 @@ The role's defaults (`ansible/roles/sportsbook/defaults/main.yml`), overridable 
 | `sportsbook_surge` | `{multiplier: 3, duration: 120}` | After a kick-off |
 | `sportsbook_feed` | see the file | Kick-off interval and size, match length, goals, suspension, odds moves |
 | `sportsbook_jobs` | the schedule above | `every`, `first`; `settlement` also takes `mode` and `batch_size`, `regulatory_report` `target` |
+| `sportsbook_cdc_server_id` | `184054` | The change data capture connector's server ID (Debezium's `database.server.id`) |
+| `sportsbook_cdc_tables` | `bets`, `bet_selections`, `payments`, `wallet_transactions` | The tables it captures (Debezium's `table.include.list`) |
+
+## Change data capture
+
+The `sportsbook-cdc` service ([`cdc.py`](cdc.py)) reads the binlog the way Debezium does, as `debezium`, straight from MySQL (never through ProxySQL):
+- **Its first start** makes a full copy of the captured tables, with Debezium's default locking. It holds `FLUSH TABLES WITH READ LOCK` while it reads the binlog position and the tables' structure, at most 10 s. Then it reads every row in one `REPEATABLE READ` snapshot.
+- **Then it follows the binlog.** `mysqlbinlog`, MySQL's own client, asks for the binlog after the GTIDs the connector already has, as Debezium and a replica with auto-positioning do, under the connector's server ID.
+- **Every 10 s it logs** the row changes per captured table and how far behind the source it is, and saves its position (a GTID set) to `/var/lib/sportsbook-cdc/offset.json`. There is no Kafka.
+- **When the server goes away,** it reconnects every 5 s.
+- **When the binlogs it needs are purged,** it stops with the server's error, and the service stays failed, as a Debezium task does. Without the offset file, the next start makes a new full copy.
+
+How to use it, and the drill: [Change data capture, on demand](../../labs/mysql-single/README.md#change-data-capture-on-demand) in the lab's README.
 
 ## The probe
 

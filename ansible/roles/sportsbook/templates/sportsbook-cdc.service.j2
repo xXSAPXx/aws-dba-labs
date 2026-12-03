@@ -1,0 +1,20 @@
+# Managed by Ansible (role: sportsbook).
+# Not enabled: started by hand (sudo systemctl start sportsbook-cdc). Like a Debezium task, it doesn't restart by itself
+# when it fails; it reconnects when the server goes away.
+[Unit]
+Description=sportsbook change data capture: reads the binlog the way Debezium does
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User={{ sportsbook_user }}
+Group={{ sportsbook_user }}
+Environment=PYTHONUNBUFFERED=1
+# The offset (the connector's position) in /var/lib/sportsbook-cdc: kept across restarts and playbook runs.
+StateDirectory=sportsbook-cdc
+ExecStart={{ sportsbook_dir }}/venv/bin/python {{ sportsbook_dir }}/sportsbook.py cdc --config /etc/sportsbook/cdc.json --offset /var/lib/sportsbook-cdc/offset.json
+Restart=no
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

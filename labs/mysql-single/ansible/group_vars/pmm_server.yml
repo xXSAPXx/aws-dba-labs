@@ -33,6 +33,9 @@ sportsbook_db:
   batch: { host: "{{ sportsbook_mysql_host }}", user: sb_batch, password: "{{ mysql_sb_batch_password }}", database: sportsbook }
   reporting: { host: "{{ sportsbook_mysql_host }}", user: sb_reporting, password: "{{ mysql_sb_reporting_password }}", database: sportsbook }
   support: { host: "{{ sportsbook_mysql_host }}", user: sb_support, password: "{{ mysql_sb_support_password }}", database: sportsbook }
+  # Change data capture (sportsbook-cdc) reads the binlog: always straight to MySQL, as Debezium does. ProxySQL can't
+  # carry a binlog stream.
+  cdc: { host: "{{ groups['mysql'][0] }}", user: debezium, password: "{{ mysql_debezium_password }}", database: sportsbook }
 # The probe: a heartbeat in its own database (probe) as sb_probe, from the application's side. A failed write is downtime.
 # With ProxySQL, twice: mysql-source directly, and through the load balancer, the application's way. An outage on
 # only the second is ProxySQL's (or the load balancer's).

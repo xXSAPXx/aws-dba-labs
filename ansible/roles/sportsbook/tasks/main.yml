@@ -4,9 +4,10 @@
     that:
       - sportsbook_db.app is defined and sportsbook_db.feed is defined
       - sportsbook_db.batch is defined and sportsbook_db.reporting is defined
+      - sportsbook_db.cdc is defined
       - sportsbook_probe_targets | length > 0
       - sportsbook_grafana_password | length > 0
-    fail_msg: sportsbook_db (app, feed, batch, reporting), sportsbook_probe_targets and sportsbook_grafana_password must be set (group_vars).
+    fail_msg: sportsbook_db (app, feed, batch, reporting, cdc), sportsbook_probe_targets and sportsbook_grafana_password must be set (group_vars).
     quiet: true
 
 
@@ -127,6 +128,29 @@
     state: started
     enabled: true
     daemon_reload: true
+
+
+##################################################################
+# Change data capture (sportsbook-cdc): installed, started only by hand
+##################################################################
+
+- name: Write the change data capture configuration
+  ansible.builtin.template:
+    src: cdc.json.j2
+    dest: /etc/sportsbook/cdc.json
+    owner: root
+    group: "{{ sportsbook_user }}"
+    mode: "0640"
+  no_log: true # contains a password
+
+- name: Install the change data capture service
+  ansible.builtin.template:
+    src: sportsbook-cdc.service.j2
+    dest: /etc/systemd/system/sportsbook-cdc.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
 
 - name: Apply the changes
   ansible.builtin.meta: flush_handlers

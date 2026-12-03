@@ -8,6 +8,8 @@ Commands:
   sportsbook probe --config FILE      Run the availability probe (the sportsbook-probe service), see probe.py.
   sportsbook outages [--log FILE] [--last N]
                                       List the outages the probe measured.
+  sportsbook cdc --config FILE --offset FILE
+                                      Run the change data capture connector (the sportsbook-cdc service), see cdc.py.
 
 Probe config (JSON):
   {
@@ -29,6 +31,12 @@ Workload config (JSON):
     "feed": {"kickoff_every": 600, "kickoff_first": 60, "kickoff_matches": 6, "match_seconds": 900, ...},
     "jobs": {"settlement": {"every": 30, "first": 30, "mode": "single_transaction"}, ...},
     "grafana": {"url": "http://127.0.0.1:3000", "user": "admin", "password": "..."}
+  }
+
+Change data capture config (JSON):
+  {
+    "db": {"host": "mysql-source", "user": "debezium", "password": "...", "database": "sportsbook"},
+    "server_id": 184054, "tables": ["bets", "bet_selections", "payments", "wallet_transactions"]
   }
 """
 
@@ -66,6 +74,14 @@ def cmd_probe(args):
     with open(args.config, encoding="utf-8") as f:
         cfg = json.load(f)
     probe.run(cfg, stop_event())
+
+
+def cmd_cdc(args):
+    import cdc
+
+    with open(args.config, encoding="utf-8") as f:
+        cfg = json.load(f)
+    cdc.run(cfg, args.offset, stop_event())
 
 
 def cmd_outages(args):
@@ -114,6 +130,11 @@ def main():
     outages.add_argument("--log", default="/var/log/sportsbook/outages.jsonl", help="the probe's outage log")
     outages.add_argument("--last", type=int, default=20, help="show the last N outages (default: 20)")
     outages.set_defaults(func=cmd_outages)
+
+    cdc = sub.add_parser("cdc", help="run the change data capture connector")
+    cdc.add_argument("--config", required=True, help="JSON config file")
+    cdc.add_argument("--offset", required=True, help="where the connector keeps its position")
+    cdc.set_defaults(func=cmd_cdc)
 
     args = parser.parse_args()
     logging.basicConfig(

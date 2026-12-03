@@ -4,7 +4,7 @@
 sportsbook_dir: /opt/sportsbook
 sportsbook_user: sportsbook
 sportsbook_source_dir: "{{ role_path }}/../../../tools/sportsbook"
-sportsbook_files: [sportsbook.py, common.py, workload.py, probe.py]
+sportsbook_files: [sportsbook.py, common.py, workload.py, probe.py, cdc.py]
 sportsbook_python_packages:
   # [rsa]: MySQL 8's default login (caching_sha2_password) over a connection without TLS needs the server's RSA key.
   - PyMySQL[rsa]>=1.1
@@ -16,9 +16,15 @@ sportsbook_timeout: 5 # seconds to connect
 sportsbook_metrics_port: 9312 # Prometheus (in its container) scrapes it over the host's private IP
 sportsbook_control_port: 9311 # 127.0.0.1 only, used by `sportsbook load`
 
-# One connection per part of the application, set by the lab (group_vars): app, feed, batch, reporting. Example:
+# One connection per part of the application, set by the lab (group_vars): app, feed, batch, reporting, and cdc for
+# the change data capture connector. Example:
 #   app: { host: mysql-source, user: sb_app, password: "...", database: sportsbook }
 sportsbook_db: {}
+
+# The change data capture connector (sportsbook-cdc, started by hand): reads the binlog the way Debezium does.
+sportsbook_cdc_server_id: 184054 # Debezium's database.server.id: unique among the server's replicas and binlog readers
+# Debezium's table.include.list, all in sportsbook_db.cdc's database. Its user may read them: schema/sportsbook/changes/0009-cdc-access.sql.
+sportsbook_cdc_tables: [bets, bet_selections, payments, wallet_transactions]
 
 # SET SESSION on every connect, per part, like an application's connection pool settings.
 sportsbook_session:
