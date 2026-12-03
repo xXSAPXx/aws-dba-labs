@@ -24,5 +24,6 @@ postgresql_shop_support_password: "{{ lookup('ansible.builtin.password', playboo
 shop_scale: 1
 
 # The dba-ops-scripts repository on this machine, next to this one: the postgresql_backup_script and postgresql_wal_monitor
-# roles install the PostgreSQL backup script, the WAL monitor and their log rotation from there.
+# roles install the PostgreSQL backup script, the WAL monitor and their log rotation from there, and Grafana gets
+# their dashboard from there (prometheus_grafana_dashboards in pmm_server.yml).
 dba_ops_scripts_dir: "{{ playbook_dir }}/../../../../dba-ops-scripts"
