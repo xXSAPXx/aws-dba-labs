@@ -61,6 +61,10 @@ prometheus_grafana_static_jobs:
   - { name: labapp-workload, targets: ["{{ private_ip }}:9302"] }
 prometheus_grafana_dashboards:
   - "{{ playbook_dir }}/../../../ansible/roles/labapp/files/labapp-dashboard.json"
+  # The backup script's and the WAL monitor's metrics, from dba-ops-scripts as production has it. Not its sister
+  # postgresql_backups_overview.json: one block per environment, each asks for its data source on import, and
+  # Grafana's file provisioning doesn't fill those in.
+  - "{{ dba_ops_scripts_dir }}/postgresql_prod_backup_scripts/grafana/postgresql_backups_detail.json"
 
 # labapp workload: the shop's traffic, one connection string per role (rates and schedules: the labapp role defaults).
 labapp_workload_dsn:

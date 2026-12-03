@@ -7,7 +7,7 @@ A single Percona PostgreSQL 17 server in a private subnet, monitored by PMM 3, w
 - **VPC** `10.0.0.0/24`: one public subnet, two private subnets in two availability zones, and a NAT gateway.
 - **postgresql-source**: Percona PostgreSQL 17 with pg_stat_monitor, pgAudit and data checksums, in private subnet 1. Its data lives on a separate encrypted gp3 volume (20 GB by default, mounted at `/var/lib/pgsql`), and the logical backups on another (20 GB, `/backup`). The configuration is sized from the server's RAM and CPUs (`conf.d/01-lab.conf`, every setting commented), and `pg_hba.conf` lets each user reach only its own database, only from the PMM server.
 - **pmm-server**: PMM 3 (Docker) in the public subnet, with [Prometheus and Grafana](#prometheus-and-grafana) next to it (Docker). Also the SSH jump host and the application side: the labapp probe and shop workload, and the load tools (psql, pgbench). SSH, the PMM UI, Grafana and Prometheus accept connections only from your `admin_cidr`.
-- **Backup bucket** for pgBackRest and the pg_dump backups, destroyed with the lab, an IAM role for `postgresql-source` to use it, and the repository's passphrase in Secrets Manager. The playbook sets up pgBackRest (encrypted), WAL archiving, the backup script and the WAL archiving monitor with their cron: see [Backups: pgBackRest and the S3 bucket](#backups-pgbackrest-and-the-s3-bucket).
+- **Backup bucket** for pgBackRest and the pg_dump backups, destroyed with the lab, an IAM role for `postgresql-source` to use it, and the repository's passphrase in Secrets Manager. The playbook sets up pgBackRest (encrypted), WAL archiving, the backup script and the WAL archiving monitor with their cron and their dashboard: see [Backups: pgBackRest and the S3 bucket](#backups-pgbackrest-and-the-s3-bucket).
 
 Both servers run Rocky Linux 10 (the newest official image at deploy time): PostgreSQL on a t3.small, the PMM server on a t3.medium because it also generates the load. Change them with `postgresql_instance_type` and `pmm_instance_type` in `terraform.tfvars`; Rocky Linux 10 needs a current type such as t3 or m7i, not t2.
 
@@ -77,7 +77,11 @@ Next to PMM on `pmm-server`, in Docker (one Compose project in `/opt/prometheus-
 - **Prometheus** scrapes every 15 s and keeps 1 day: itself, Grafana, node_exporter (job `node`), and labapp's probe and workload on `pmm-server` (jobs `labapp-probe` and `labapp-workload`). No alert rules yet.
 - **The lab's servers** are found through the EC2 API by their `Lab` tag (EC2 service discovery): no IP in the configuration. The `node` job takes every server found except the PMM server, which runs no node_exporter, and labels each with its EC2 `Name` (`instance="postgresql-source"`). The PMM server's IAM role (`postgresql-single-monitoring`) may only list the instances.
 - **node_exporter** on `postgresql-source` (EPEL package `node-exporter`, port 9100): the server's CPU, memory, disks and network, and every `*.prom` file in `/var/lib/node_exporter/textfile_collector`, where backup scripts write their metrics.
-- **Grafana** has Prometheus as its data source, and the dashboard **Lab → Lab: Application** ([the shop workload](#the-shop-workload), [downtime](#measure-downtime)). The lab's dashboards come from files (`prometheus_grafana_dashboards`); edits in Grafana are kept until the file in the repo changes. labapp marks outages, flash sales, batch jobs and scenarios on it.
+- **Grafana** has Prometheus as its data source, and two dashboards in the folder "Lab":
+  - **Lab: Application** ([the shop workload](#the-shop-workload), [downtime](#measure-downtime)). labapp marks outages, flash sales, batch jobs and scenarios on it.
+  - **PostgreSQL backups detail** ([the backups and WAL archiving](#the-backups-dashboard)).
+
+  The lab's dashboards come from files (`prometheus_grafana_dashboards`); edits in Grafana are kept until the file changes.
 - On the server: `docker logs prometheus`, `docker logs grafana`. Changes to the configuration belong in the role (`ansible/roles/prometheus_grafana`): the playbook overwrites them, checks `prometheus.yml` with `promtool` and restarts what changed.
 
 ## The shop database
@@ -296,7 +300,7 @@ sudo -iu postgres pgbackrest --stanza=postgresql-single info
 ```
 
 - **The lock:** during every backup the script holds the advisory lock `backup_running` in the shop database. Jobs that must not run during a backup take it first: `SELECT pg_try_advisory_lock(hashtextextended('backup_running', 0))` answers `f` while a backup runs.
-- **Metrics:** `node_postgresql_backup_*`, `node_postgresql_incremental_backup_*` and `node_postgresql_logical_backup_*`, through node_exporter's textfile folder into the lab's Prometheus.
+- **Metrics:** `node_postgresql_backup_*`, `node_postgresql_incremental_backup_*` and `node_postgresql_logical_backup_*`, through node_exporter's textfile folder into the lab's Prometheus, and on [the backups dashboard](#the-backups-dashboard).
 - **`/backup`:** the newest pg_dump folder (unencrypted, for a day or two) and 3 days of archives.
 - **pgBackRest by hand** works as before, as `postgres` (`pgbackrest --stanza=postgresql-single --type=full backup`), without the lock and the metrics.
 
@@ -321,7 +325,7 @@ sudo /opt/scripts/postgresql_wal_monitor_v1.sh --verify           # about 1 minu
 sudo less -R /var/log/postgresql_wal_monitor.log
 ```
 
-- **Metrics:** `node_postgresql_wal_archive_*`, `node_postgresql_wal_slot_*` (one series per slot, with the labels `slot` and `slot_type`), `node_postgresql_pgbackrest_check_*` and `node_postgresql_pgbackrest_verify_*`. The slot holding the most WAL: `topk(1, node_postgresql_wal_slot_retained_bytes)`.
+- **Metrics:** `node_postgresql_wal_archive_*`, `node_postgresql_wal_slot_*` (one series per slot, with the labels `slot` and `slot_type`), `node_postgresql_pgbackrest_check_*` and `node_postgresql_pgbackrest_verify_*`. The slot holding the most WAL: `topk(1, node_postgresql_wal_slot_retained_bytes)`. All of them are on [the backups dashboard](#the-backups-dashboard).
 - **Make it fire:** `labapp scenario run abandoned-slot` leaves a slot that nobody reads. To make archiving fail, add an inline policy that denies `s3:*` on the bucket to the server's role (`terraform output postgresql_iam_role`), and delete it afterwards.
 - **Only the primary is watched.** In recovery (a replica, or a point-in-time recovery not ended yet) a run removes the monitor's metrics and ends with exit 0.
 
@@ -331,6 +335,17 @@ Good to know, from the drill below:
 - **Right after a drop, archiving looks healthy** for a minute or two: nothing waits, and the last WAL archived is new. Alert on the drop count, and on `node_postgresql_wal_archive_status` over a window, not only at one moment.
 - **`pgbackrest verify` ends with exit 0 when its report says `status: error`**: with a damaged file in the bucket, or with the bucket unreachable. The monitor reads the report, not only the exit code.
 - **`--verify` and a full backup slow each other down:** in the lab, a full backup took 71 s instead of 21 s. Keep them apart.
+
+### The backups dashboard
+
+Grafana's **Lab → PostgreSQL backups detail** shows both scripts' metrics. The playbook loads it from dba-ops-scripts (`postgresql_prod_backup_scripts/grafana/`): the file production imports, unchanged.
+
+- **Summary:** the oldest full, incremental and pg_dump backup, the VMs with failures, the lowest `/backup` free space, and the tables **Every VM** and **pg_dump**. Then WAL archiving: the VMs with archiving not OK, the oldest WAL waiting, the WAL dropped in 7 days, the lowest `pg_wal` disk free, the slot holding the most WAL, check or verify failing, and the table **WAL archiving**.
+- **Then a row each** for full backups, incremental backups, pg_dump, WAL archiving, replication slots, and `pgbackrest check` and `verify`: ages, results, run times and sizes over time.
+- **At the top:** Environment (the data source: the lab has one, its Prometheus) and VM.
+- **A new lab shows** the first full backup, archiving from the first minute, and `check` from the first :15. The incremental, pg_dump and verify panels stay empty until their first run (the schedules above, or by hand). Prometheus keeps 1 day, so the 7-day panels show at most a day.
+- **Not loaded: its sister, PostgreSQL backups overview,** for production with several environments. It has one block per environment, each the detail's Summary with its own data source. Grafana asks for those data sources on import (Dashboards → Import); its file provisioning, which the lab uses, doesn't fill them in.
+- **Grafana's version:** the dashboards were built and checked on Grafana 11.1.13, production's version, imported by hand. The lab runs 13.3.0, unless you deploy with `-e prometheus_grafana_grafana_image=grafana/grafana:11.1.13`. Loaded by the deploy (added 3 December 2026): not tested yet.
 
 ### pgBackRest's settings
 
