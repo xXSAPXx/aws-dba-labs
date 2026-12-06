@@ -16,5 +16,12 @@ host    replication     all             ::1/128                 scram-sha-256
 {% for rule in postgresql_hba_rules %}
 {{ '%-7s %-15s %-15s %-23s %s' | format('host', rule.database, rule.user, rule.address, rule.method | default('scram-sha-256')) }}
 {% endfor %}
+{% if postgresql_replication_addresses %}
+
+# Replication: only the replicas, only over TLS (hostssl): without TLS no line matches, and the connection is refused.
+{% for address in postgresql_replication_addresses %}
+{{ '%-7s %-15s %-15s %-23s %s' | format('hostssl', 'replication', postgresql_replication_user, address ~ '/32', 'scram-sha-256') }}
+{% endfor %}
+{% endif %}
 
 # Anything else has no matching line and is rejected.

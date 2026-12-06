@@ -1,0 +1,6 @@
+---
+# postgresql-replica: only while it exists (terraform apply -var postgresql_replica=true). Set up like postgresql-source
+# (postgresql_servers.yml), but its users, databases and data come from the source's backup (replica.yml), so none are created
+# here, and the repository is the source's: only pgBackRest's configuration, for the restore and the WAL from the bucket.
+postgresql_create_objects: false
+pgbackrest_setup_repository: false

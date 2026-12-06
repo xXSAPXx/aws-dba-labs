@@ -11,5 +11,9 @@ pgbackrest_s3_region: "{{ backup_bucket_region }}"
 # server reads with its IAM role: pgbackrest_cipher_secret, from the inventory (Terraform). A repository's passphrase can't be
 # changed: a new passphrase needs a new repository.
 
+# Create the stanza, turn on WAL archiving and check it (repository.yml). Off on a replica: only /etc/pgbackrest.conf, to restore
+# from the source's repository and fetch WAL from it.
+pgbackrest_setup_repository: true
+
 # Parallel processes for compression and transfer: the server's vCPUs.
 pgbackrest_process_max: "{{ ansible_facts['processor_vcpus'] }}"

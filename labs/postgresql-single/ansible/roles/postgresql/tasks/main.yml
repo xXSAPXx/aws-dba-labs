@@ -30,38 +30,8 @@
 # Configuration:
 ##################################################################
 
-- name: Include conf.d from postgresql.conf
-  ansible.builtin.lineinfile:
-    path: "{{ postgresql_data_dir }}/postgresql.conf"
-    regexp: "^#?include_dir ="
-    line: "include_dir = 'conf.d'"
-  notify: Restart PostgreSQL
-
-- name: Create conf.d
-  ansible.builtin.file:
-    path: "{{ postgresql_data_dir }}/conf.d"
-    state: directory
-    owner: postgres
-    group: postgres
-    mode: "0700"
-
-- name: Write the lab settings
-  ansible.builtin.template:
-    src: 01-lab.conf.j2
-    dest: "{{ postgresql_data_dir }}/conf.d/01-lab.conf"
-    owner: postgres
-    group: postgres
-    mode: "0600"
-  notify: Restart PostgreSQL
-
-- name: Write pg_hba.conf
-  ansible.builtin.template:
-    src: pg_hba.conf.j2
-    dest: "{{ postgresql_data_dir }}/pg_hba.conf"
-    owner: postgres
-    group: postgres
-    mode: "0600"
-  notify: Reload PostgreSQL
+- name: Write the configuration
+  ansible.builtin.import_tasks: config.yml
 
 - name: Start PostgreSQL
   ansible.builtin.systemd_service:
@@ -77,95 +47,9 @@
 # Database objects:
 ##################################################################
 
-- name: Create the pg_stat_monitor extension
-  community.postgresql.postgresql_ext:
-    name: pg_stat_monitor
-    login_db: postgres
-  become: true
-  become_user: postgres
-
-# pgAudit logs through the server (shared_preload_libraries) in every database. Its extension is per database:
-# it adds the event triggers that give each DDL audit line the type and name of the object changed. Without
-# it, DDL in that database is still logged, but without them.
-# template1 is on the list because PostgreSQL creates every new database as a copy of template1: a database
-# added later gets the extension by itself, without anyone having to remember it.
-# pgAudit refuses to create its extension while pgaudit.log is set, so these sessions start with it off.
-- name: Create the pgaudit extension in postgres and template1
-  community.postgresql.postgresql_ext:
-    name: pgaudit
-    schema: public
-    login_db: "{{ item }}"
-  loop: [postgres, template1]
-  environment:
-    PGOPTIONS: "-c pgaudit.log=none"
-  become: true
-  become_user: postgres
-
-- name: Create the PMM monitoring user (no superuser)
-  community.postgresql.postgresql_user:
-    name: "{{ postgresql_monitoring_user }}"
-    password: "{{ postgresql_monitoring_password }}"
-    role_attr_flags: LOGIN,NOSUPERUSER
-    login_db: postgres
-  become: true
-  become_user: postgres
-  no_log: true
-
-- name: Let the PMM user read all statistics (pg_monitor)
-  community.postgresql.postgresql_membership:
-    memberships:
-      - groups: [pg_monitor]
-        target_roles: ["{{ postgresql_monitoring_user }}"]
-    granted_by_any: true
-    login_db: postgres
-  become: true
-  become_user: postgres
-
-- name: Create the application and admin users (with their per-role settings)
-  community.postgresql.postgresql_user:
-    name: "{{ item.name }}"
-    password: "{{ item.password | default(omit) }}"
-    role_attr_flags: "{{ item.role_attr_flags | default('LOGIN') }}"
-    conn_limit: "{{ item.conn_limit | default(omit) }}"
-    configuration: "{{ item.configuration | default(omit) }}"
-    login_db: postgres
-  loop: "{{ postgresql_app_users }}"
-  become: true
-  become_user: postgres
-  no_log: true
-
-- name: Grant role memberships
-  community.postgresql.postgresql_membership:
-    memberships: "{{ postgresql_memberships }}"
-    granted_by_any: true
-    login_db: postgres
-  become: true
-  become_user: postgres
-  when: postgresql_memberships | length > 0
-
-- name: Create the application databases
-  community.postgresql.postgresql_db:
-    name: "{{ item.name }}"
-    owner: "{{ item.owner }}"
-  loop: "{{ postgresql_app_databases }}"
-  loop_control:
-    label: "{{ item.name }}"
-  become: true
-  become_user: postgres
-
-# For databases that existed before the extension was added to template1.
-- name: Create the pgaudit extension in the application databases
-  community.postgresql.postgresql_ext:
-    name: pgaudit
-    schema: public
-    login_db: "{{ item.name }}"
-  loop: "{{ postgresql_app_databases }}"
-  loop_control:
-    label: "{{ item.name }}"
-  environment:
-    PGOPTIONS: "-c pgaudit.log=none"
-  become: true
-  become_user: postgres
+- name: Create the users, databases and extensions
+  ansible.builtin.import_tasks: objects.yml
+  when: postgresql_create_objects
 
 
 ##################################################################

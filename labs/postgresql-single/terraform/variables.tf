@@ -73,6 +73,15 @@ variable "postgresql_backup_volume_size" {
   description = "Size in GB of the backup volume (gp3, mounted at /backup): the pg_dump backups before they go to S3 (the newest dump folder and 3 days of archives)."
 }
 
+# A streaming replica of postgresql-source, only for the tests that need one. terraform apply -var postgresql_replica=true adds it,
+# a plain terraform apply removes it again; postgresql-source is not touched either way. The playbook builds it from the latest
+# backup in pgBackRest's repository (replica.yml).
+variable "postgresql_replica" {
+  type        = bool
+  default     = false
+  description = "Add postgresql-replica: the same server type and disks as postgresql-source, streaming from it over TLS."
+}
+
 variable "pg_dump_retention_days" {
   type        = number
   default     = 7

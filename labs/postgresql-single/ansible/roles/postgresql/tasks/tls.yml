@@ -1,0 +1,76 @@
+---
+# TLS, as production does it with its internal CA: this server makes its own key, which never leaves it, and the lab CA (ca.yml, on
+# the Ansible machine) signs its certificate, with the server's name and IP. Both live outside the data directory, so a restore or a
+# base backup doesn't copy them: every server has its own. A server keeps its certificate: its name and IP don't change while it
+# exists, and a new server makes a new one.
+
+- name: Create the server's TLS key
+  ansible.builtin.shell: umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out {{ postgresql_tls_key }}
+  args:
+    creates: "{{ postgresql_tls_key }}"
+
+- name: Let PostgreSQL read the key (root:postgres, 0640)
+  ansible.builtin.file:
+    path: "{{ postgresql_tls_key }}"
+    owner: root
+    group: postgres
+    mode: "0640"
+
+- name: Look for the server's certificate
+  ansible.builtin.stat:
+    path: "{{ postgresql_tls_cert }}"
+  register: postgresql_tls_cert_file
+
+- name: Get a certificate from the lab CA
+  when: not postgresql_tls_cert_file.stat.exists
+  block:
+    - name: Make the signing request
+      ansible.builtin.command: openssl req -new -key {{ postgresql_tls_key }} -subj /CN={{ inventory_hostname }}
+      register: postgresql_tls_csr
+      changed_when: false
+
+    # The CA sets the extensions itself, not the request: the server's name and IP (subjectAltName, what verify-full checks), a
+    # server certificate, not a CA. A random serial number: two servers signed at the same time can't get the same one.
+    - name: Sign it with the lab CA, on this machine
+      ansible.builtin.shell: |
+        set -eo pipefail
+        openssl x509 -req -in <(printf '%s\n' "$CSR") -CA lab-ca.crt -CAkey lab-ca.key -set_serial "0x$(openssl rand -hex 16)" \
+          -days {{ postgresql_tls_days }} -sha256 -extfile <(printf '%s\n' "subjectAltName = DNS:$NAME, IP:$IP" \
+            "basicConstraints = critical, CA:FALSE" "keyUsage = critical, digitalSignature" "extendedKeyUsage = serverAuth")
+      args:
+        chdir: "{{ postgresql_tls_ca_dir }}"
+        executable: /bin/bash
+      environment:
+        CSR: "{{ postgresql_tls_csr.stdout }}"
+        NAME: "{{ inventory_hostname }}"
+        IP: "{{ private_ip }}"
+      delegate_to: localhost
+      become: false
+      register: postgresql_tls_signed
+      changed_when: true
+
+    - name: Install the certificate
+      ansible.builtin.copy:
+        content: "{{ postgresql_tls_signed.stdout }}\n"
+        dest: "{{ postgresql_tls_cert }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+# For clients on this server that check certificates, e.g. a replica with sslmode=verify-full later.
+- name: Install the lab CA's certificate
+  ansible.builtin.copy:
+    src: "{{ postgresql_tls_ca_dir }}/lab-ca.crt"
+    dest: "{{ postgresql_tls_ca_cert }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Turn TLS on
+  ansible.builtin.template:
+    src: 03-ssl.conf.j2
+    dest: "{{ postgresql_data_dir }}/conf.d/03-ssl.conf"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Reload PostgreSQL

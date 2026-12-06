@@ -15,10 +15,17 @@ postgresql_shop_analytics_password: "{{ lookup('ansible.builtin.password', playb
 postgresql_shop_batch_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/postgresql_shop_batch_password', length=24, chars=['ascii_letters', 'digits']) }}"
 postgresql_debezium_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/postgresql_debezium_password', length=24, chars=['ascii_letters', 'digits']) }}"
 postgresql_pgwatch_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/postgresql_pgwatch_password', length=24, chars=['ascii_letters', 'digits']) }}"
+postgresql_replicator_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/postgresql_replicator_password', length=24, chars=['ascii_letters', 'digits']) }}"
 # pgwatch demo (pgwatch-demo.yml): its Grafana (user admin) and its web UI (user admin).
 pgwatch_demo_grafana_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/pgwatch_demo_grafana_password', length=24, chars=['ascii_letters', 'digits']) }}"
 pgwatch_demo_web_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/pgwatch_demo_web_password', length=24, chars=['ascii_letters', 'digits']) }}"
 postgresql_shop_support_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/postgresql_shop_support_password', length=24, chars=['ascii_letters', 'digits']) }}"
+
+# The lab CA (roles/postgresql/tasks/ca.yml): made on this machine by site.yml's first play, kept with the passwords. It signs
+# every PostgreSQL server's certificate (tls.yml).
+postgresql_tls_ca_dir: "{{ playbook_dir }}/credentials"
+postgresql_tls_ca_name: postgresql-single lab CA
+postgresql_tls_ca_days: 3650
 
 # Size of the generated shop data (schema/shop): 1 = about 1.5-2 GB. Used only when the data is first generated.
 shop_scale: 1

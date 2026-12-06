@@ -6,6 +6,11 @@ output "postgresql_ec2_instance_internal_ip" {
   value = module.postgresql_ec2_instance.private_ip
 }
 
+output "postgresql_replica_internal_ip" {
+  value       = one(module.postgresql_replica[*].private_ip)
+  description = "postgresql-replica's private IP; null without a replica (var.postgresql_replica)"
+}
+
 output "pmm_server_public_ip" {
   value = module.pmm_server.pmm_server_public_ip
 }

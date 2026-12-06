@@ -280,7 +280,10 @@ SCENARIOS = {
             "The slot is in pg_replication_slots: not active, its restart_lsn standing still. PMM collects it too.",
             "No audit line: a slot is created by a function call, which pgAudit does not log.",
         ],
-        "switches_off": "Nothing. max_slot_wal_keep_size is unlimited by default: nothing stops a slot from holding WAL.",
+        "switches_off": (
+            "Nothing. The lab's max_slot_wal_keep_size (5 GB) gives the slot up only after about 7 hours at the normal load: "
+            "PostgreSQL's default is unlimited, and then nothing stops a slot from holding WAL until the disk is full."
+        ),
         "leaves": (
             "Nothing. At the time limit the scenario drops the slot, unless you already did. "
             "PostgreSQL removes the WAL it held at the next checkpoint."
