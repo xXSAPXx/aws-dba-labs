@@ -284,6 +284,12 @@ SELECT * FROM runtime_global_variables WHERE variable_name IN ('mysql-free_conne
 SELECT hostgroup, srv_host, status, ConnUsed, ConnFree FROM stats_mysql_connection_pool;
 ```
 
+**A replica that hangs stays in the reads, with production's monitor settings.** Found on 6 December 2026: the replica's host ran out of memory and stopped answering without going down, and ProxySQL kept it `ONLINE` until the host was rebooted 14 minutes later.
+- **Its connections time out instead of failing:** each attempt takes `connect_timeout_server`, 10 s in production's file (ProxySQL's default is 1 s), so `shun_on_failures` (5 errors within one second) never counts enough.
+- **The replication lag check times out too** (`timeout check`, every 10 s). That is not a replica answering without a lag, so `monitor_slave_lag_when_null` doesn't apply.
+- **Missed pings come late:** after 5 in a row (`monitor_ping_max_failures`; default 3), ProxySQL kills all its connections to the server. Production's file pings every 200 s (`monitor_ping_interval`; default 8 s), so that takes about 17 minutes. The documentation doesn't say it takes the server out of the reads, and it wasn't reached here.
+- **It stopped the whole sportsbook, writes included.** Every read waited 10 s and then failed, the workers backed up, and successful transactions fell from 10,000–27,000 to about 200 per 2 minutes. The probe through ProxySQL failed its reads; its writes, to the source, kept working.
+
 ProxySQL reads the file on its first start only. After that, a changed file goes in as the company's Jenkins job does it, without a restart: `roles/proxysql/files/reload-from-config.sql`, from the ProxySQL notes in select-star-from-brain. For every module it saves runtime to memory, then runs `LOAD … FROM CONFIG`, memory to disk, disk to memory, and memory to runtime. `LOAD … FROM CONFIG` only adds and replaces rows: a row deleted from the file stays in ProxySQL.
 
 ```bash
@@ -491,8 +497,26 @@ The deploy of 30 November 2026, with the replica and ProxySQL, took 19 min 32 s 
   - Each node is in PMM as a ProxySQL service, and the three `proxysql` targets are up in Prometheus.
   - Two metric names in Host Statistics had typos. They are fixed here and in the grafana-dashboards repository.
 
+The deploy of 6 December 2026, with the replica and ProxySQL (Percona Server 8.4.13-13, Terraform 196 s), checked what 2 and 3 December added. Its time isn't comparable: an old SSH host key on the machine running Ansible stopped the first run at the ProxySQL nodes, and the second run configured them in 371 s.
+- **The PMM admin password** passed PMM's password policy, on this lab's first deploy since the fix of 26 November. The second run changed nothing on the MySQL servers or the PMM server.
+- **Change data capture,** under the sportsbook's load:
+  - The first start copied the four tables (4.3 million rows) in 51 s, with the global read lock held 0.01 s. Then it read the binlog 0 s behind the source, as a `Binlog Dump GTID` thread of `debezium`.
+  - Stopped and started again, it resumed from its offset.
+  - **The lost position:** two `FLUSH BINARY LOGS` 65 s apart purged three binlogs, and the check said `resumable` 0. The start failed with the replica's error, and the service stayed failed. The replica, caught up, wasn't affected.
+  - Without the offset: a new full copy, then the binlog.
+  - **Behind a 15 s `SELECT` on `bets`:** the full copy's `FLUSH TABLES WITH READ LOCK` waited for the table, and every write of the sportsbook waited for the global read lock behind it. After 10 s the copy failed (1205). The probe measured a 9.8 s write outage on `mysql-source`.
+- **ProxySQL's idle connection limits:**
+  - 140 connections at once through `proxysql-1`, as a test user without a connection limit (in that node's runtime only): 131 went to the replica, and no client got an error.
+  - Then 73 idle, and 50 from 20 s on: 5% of 1000. On the replica, 48 of them were idle connections from `proxysql-1`.
+  - 30 minutes after the burst (`connection_max_age_ms`), within 20 s, the 50 idle connections to the replica became 2, and no connection of the test user was left on either server. The sportsbook's connections from `proxysql-1` to the source, in use all the time, kept their IDs for at least 34 minutes, as #6169 describes for 3.0.2. ProxySQL's count of resets rose slowly, from 5 to 15.
+- **Production's replica query:** an `sb_app` `SELECT` showed after 183 s (limit 180 s), and an `sb_reporting` one after 1003 s (limit 1000 s). Version 2 showed them after 63 s and 303 s (limits 60 s and 300 s).
+- **A replica that hangs** (by accident, see [ProxySQL](#proxysql-on-demand)): a second MySQL loading a whole dump on the replica's host ran the t3.medium out of memory. The host stopped answering for 14 minutes, until a reboot; ProxySQL kept it in the reads. Replication was back 0 s behind a minute after the reboot.
+- **The MySQL Shell backup** (`mysql_backup_v3_aws.sh --mysql_shell`), on a real server for the first time: a 78 MB encrypted archive (`.tar.xbcrypt`) in S3.
+  - `mysql_restore_v2_aws.sh` streamed, decrypted and unpacked it in 6 s.
+  - `util.loadDump` loaded `sportsbook.payments` from it into a second, empty MySQL on the replica's host: 172,239 rows, the newest at the dump's time, 0 warnings. It ran under `systemd-run --scope -p MemoryMax=700M`, after the first try without a cap hung the host. Load a dump on another server.
+  - `xbcrypt` with an empty key file fails without writing anything; it aborts with a core dump.
+- **The backups dashboard's fix for a server's first backup** (dba-ops-scripts, 6 December), with MySQL backups detail imported by hand into Grafana 13.3.0. The source's first full, incremental and MySQL Shell backup were each drawn once, where the old queries drew none. The second full and incremental backups were drawn once each by both.
+
 Not tested yet:
-- **Change data capture** (`sportsbook-cdc`, added 3 December 2026) in the lab. On a local Percona Server 8.4.13 with a small copy of the four tables, these worked: the full copy, the binlog, a stop and resume, the lost position after the retention, the new full copy, and the lock timeout behind a 15 s statement.
-- **ProxySQL's idle connection limits** (`free_connections_pct`, `connection_max_age_ms`, added 2 December): the sportsbook never opens enough connections to reach 50 idle per server. A test needs a burst of a few hundred connections.
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
-- **Production's replica query:** it is installed with the replica, but none of the test's statements reached its limits (SELECT 180 s, `sb_reporting` 1000 s).
+- **ProxySQL's defaults against a hung replica:** which of `monitor_ping_interval`, `monitor_ping_max_failures` and `connect_timeout_server`, at ProxySQL's defaults, takes a [replica that hangs](#proxysql-on-demand) out of the reads, and how fast. The hang would be MySQL frozen with `kill -STOP`, not a host out of memory.
