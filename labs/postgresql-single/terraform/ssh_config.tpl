@@ -25,3 +25,17 @@ Host postgresql-source
     ServerAliveInterval 15
     ServerAliveCountMax 4
     ProxyJump pmm-server
+%{ if postgresql_replica_ip != null ~}
+
+Host postgresql-replica
+    HostName ${postgresql_replica_ip}
+    User ${ssh_user}
+%{ if ssh_private_key_path != null ~}
+    IdentityFile "${ssh_private_key_path}"
+%{ endif ~}
+    UserKnownHostsFile ~/.ssh/aws-postgresql-lab_known_hosts
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 15
+    ServerAliveCountMax 4
+    ProxyJump pmm-server
+%{ endif ~}

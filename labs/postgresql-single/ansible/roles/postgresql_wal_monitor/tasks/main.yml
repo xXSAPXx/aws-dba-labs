@@ -1,6 +1,6 @@
 ---
-# The WAL monitor as on a production server: in /opt/scripts, with its log rotation and its cron entries. cron and /opt/scripts come
-# with the postgresql_backup_script role, before this one in site.yml.
+# The WAL monitor as on a production server: in /opt/scripts, with its log rotation and its cron entries. Also on a replica: there it
+# waits while the server is in recovery, and watches once it is promoted.
 
 - name: Look for the WAL monitor in dba-ops-scripts, on this machine
   ansible.builtin.stat:
@@ -16,6 +16,26 @@
       {{ postgresql_wal_monitor_src }}/postgresql_wal_monitor_v1.sh not found. Clone dba-ops-scripts next to aws-dba-labs,
       or set dba_ops_scripts_dir in group_vars/all.yml.
     quiet: true
+
+# On the source the backup script's role has set these up already; a replica runs no backup script.
+- name: Install cron
+  ansible.builtin.dnf:
+    name: cronie
+    state: present
+
+- name: Start cron
+  ansible.builtin.systemd_service:
+    name: crond
+    state: started
+    enabled: true
+
+- name: Create the scripts folder
+  ansible.builtin.file:
+    path: /opt/scripts
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
 
 # The script as it is in dba-ops-scripts, with the lab's stanza (its other settings are the lab's already). Written from its content,
 # so a rerun changes nothing unless the script in dba-ops-scripts changed:

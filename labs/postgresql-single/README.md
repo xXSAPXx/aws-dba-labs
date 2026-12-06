@@ -5,7 +5,8 @@ A single Percona PostgreSQL 17 server in a private subnet, monitored by PMM 3, w
 ## What it deploys
 
 - **VPC** `10.0.0.0/24`: one public subnet, two private subnets in two availability zones, and a NAT gateway.
-- **postgresql-source**: Percona PostgreSQL 17 with pg_stat_monitor, pgAudit and data checksums, in private subnet 1. Its data lives on a separate encrypted gp3 volume (20 GB by default, mounted at `/var/lib/pgsql`), and the logical backups on another (20 GB, `/backup`). The configuration is sized from the server's RAM and CPUs (`conf.d/01-lab.conf`, every setting commented), and `pg_hba.conf` lets each user reach only its own database, only from the PMM server.
+- **postgresql-source**: Percona PostgreSQL 17 with pg_stat_monitor, pgAudit and data checksums, in private subnet 1. Its data lives on a separate encrypted gp3 volume (20 GB by default, mounted at `/var/lib/pgsql`), and the logical backups on another (20 GB, `/backup`). The configuration is sized from the server's RAM and CPUs (`conf.d/01-lab.conf`, every setting commented), and `pg_hba.conf` lets each user reach only its own database, only from the PMM server. TLS is on, with a certificate signed by the [lab CA](#tls-the-lab-ca).
+- **postgresql-replica**, only when you ask for it: a streaming replica of `postgresql-source`, built from the latest backup. See [A replica, on demand](#a-replica-on-demand).
 - **pmm-server**: PMM 3 (Docker) in the public subnet, with [Prometheus and Grafana](#prometheus-and-grafana) next to it (Docker). Also the SSH jump host and the application side: the labapp probe and shop workload, and the load tools (psql, pgbench). SSH, the PMM UI, Grafana and Prometheus accept connections only from your `admin_cidr`.
 - **Backup bucket** for pgBackRest and the pg_dump backups, destroyed with the lab, an IAM role for `postgresql-source` to use it, and the repository's passphrase in Secrets Manager. The playbook sets up pgBackRest (encrypted), WAL archiving, the backup script and the WAL archiving monitor with their cron and their dashboard: see [Backups: pgBackRest and the S3 bucket](#backups-pgbackrest-and-the-s3-bucket).
 
@@ -13,7 +14,7 @@ Both servers run Rocky Linux 10 (the newest official image at deploy time): Post
 
 t3 instances are burstable: each may use 20% of its vCPUs continuously and more in bursts, paid for with CPU credits, and a new one starts with none. The lab runs them in `unlimited` mode, so they are never throttled and CPU above the 20% is billed instead. With `cpu_credits = "standard"` in `terraform.tfvars` the price is fixed, but a server without credits is throttled, which looks like a slow database or a slow application in PMM. For heavy load tests, use a non-burstable type for PostgreSQL such as `m7i.large`.
 
-**Cost:** about $0.12 per hour in us-east-1 while the lab runs (NAT gateway $0.045, t3.medium $0.042, t3.small $0.021, two public IPs $0.010, 70 GB of gp3 disks $0.008, the passphrase secret $0.001). CPU above the t3 baseline adds about a cent per hour with the default workload, and at most $0.16 per hour if both servers run flat out. Backups in the S3 bucket cost $0.023 per GB-month: cents for a lab session. Always run `terraform destroy` when you're done.
+**Cost:** about $0.12 per hour in us-east-1 while the lab runs (NAT gateway $0.045, t3.medium $0.042, t3.small $0.021, two public IPs $0.010, 70 GB of gp3 disks $0.008, the passphrase secret $0.001). CPU above the t3 baseline adds about a cent per hour with the default workload, and at most $0.16 per hour if both servers run flat out. Backups in the S3 bucket cost $0.023 per GB-month: cents for a lab session. The replica, while it exists, adds about $0.03 per hour (a t3.small and 50 GB of gp3). Always run `terraform destroy` when you're done.
 
 Terraform (`terraform/`) builds the infrastructure. Ansible (`ansible/`) installs and configures everything on the servers; [how the Ansible part works](../../ansible/README.md).
 
@@ -40,10 +41,10 @@ terraform init
 terraform apply              # about 2.5 minutes
 
 cd ../ansible
-ansible-playbook site.yml    # about 11 minutes on the first run, 3 after that
+ansible-playbook site.yml    # about 15 minutes on the first run, 4 after that
 ```
 
-`terraform apply` also writes the SSH config (`~/.ssh/aws-postgresql-lab.conf`) and the Ansible inventory (`ansible/inventory.ini`) with the new IPs, the disks, the backup bucket and the passphrase's secret. The playbook installs PostgreSQL and PMM, sets up pgBackRest (encrypted) with WAL archiving to the bucket, the backup script and the WAL archiving monitor with their cron, generates the lab passwords into `ansible/credentials/`, registers PostgreSQL in PMM, builds the shop database with Liquibase (the first run also generates its data, about 5 minutes), and starts the application: the labapp probe and the shop workload. Last, it takes the first full backup (about a minute).
+`terraform apply` also writes the SSH config (`~/.ssh/aws-postgresql-lab.conf`) and the Ansible inventory (`ansible/inventory.ini`) with the new IPs, the disks, the backup bucket and the passphrase's secret. The playbook installs PostgreSQL (with TLS, its certificate signed by the lab CA) and PMM, sets up pgBackRest (encrypted) with WAL archiving to the bucket, the backup script and the WAL archiving monitor with their cron, generates the lab passwords into `ansible/credentials/`, registers PostgreSQL in PMM, builds the shop database with Liquibase (the first run also generates its data, about 5 minutes), and starts the application: the labapp probe and the shop workload. Last, it takes the first full backup (about a minute).
 
 The two servers are set up at the same time, and the shop's data is generated while PMM is still being installed: the long steps overlap. If the new NAT gateway is slow to pass traffic, the first run takes a minute or two longer.
 
@@ -52,6 +53,7 @@ The two servers are set up at the same time, and the shop's data is generated wh
 ```bash
 ssh pmm-server               # PMM server / jump host
 ssh postgresql-source        # PostgreSQL, through the jump host
+ssh postgresql-replica       # the replica, while it exists
 ```
 
 The PMM server only relays the connection (ProxyJump), so your private key never leaves your machine.
@@ -269,6 +271,17 @@ The `grep` runs in a root shell because only `postgres` and root can read the lo
 - **A refused statement gets no audit line, but it is still in the log.** When a user lacks the permission (`must be owner`, `permission denied`), PostgreSQL itself logs the error and, on the next line, the full statement with the user, application and client address. That covers every refused command, `TRUNCATE` and `pg_terminate_backend()` included. Find them with `grep -B1 STATEMENT:` or by the error text.
 - **A failed `CREATE ROLE ... PASSWORD` puts the password in the log.** pgAudit hides passwords in its own lines, but the error line above carries the statement as it was typed. Set passwords with `\password` in psql, which sends only the hash.
 
+## TLS: the lab CA
+
+As in production, a small CA of the lab's own signs one certificate per PostgreSQL server:
+
+- **The CA:** `ansible/credentials/lab-ca.key` and `lab-ca.crt` (EC P-256, 10 years), created on your machine by the first deploy and kept with the passwords. Its key never leaves your machine.
+- **Each server** makes its own key (`/etc/pki/tls/private/postgresql.key`, root and postgres only) and sends only a certificate request to your machine. The CA signs it: `/etc/pki/tls/certs/postgresql.crt`, valid 825 days, with the server's name and IP. The CA's certificate is next to it, `lab-ca.crt`.
+- **Outside the data directory,** so a restore doesn't bring another server's key along: a replica built from the source's backup keeps its own, and a promoted replica has its own certificate already.
+- **`ssl = on`** (`conf.d/03-ssl.conf`). Clients that ask for nothing (libpq's default, `sslmode=prefer`) use TLS by themselves: see `SELECT * FROM pg_stat_ssl`. Only the replication user `replicator` must use TLS (`hostssl` in `pg_hba.conf`); the others may still connect without.
+- **Encrypted, not checked:** the replica connects with `sslmode=require`, which encrypts but doesn't check the certificate. `sslmode=verify-full` with `sslrootcert=lab-ca.crt` also checks that the lab CA signed it and that the name or IP matches. The certificates are made for that already; the clients don't ask for it yet.
+- **A new certificate:** delete the server's `postgresql.crt` and run the playbook (a reload, no restart). A new CA: delete `lab-ca.*` in `ansible/credentials/` and every server's certificate.
+
 ## Backups: pgBackRest and the S3 bucket
 
 Terraform creates an S3 bucket for pgBackRest and the pg_dump backups, gives `postgresql-source` an IAM role to use it (no keys on the server), and puts the repository's passphrase in Secrets Manager. The playbook (role `pgbackrest`) sets pgBackRest up in the order you would by hand:
@@ -325,9 +338,9 @@ sudo /opt/scripts/postgresql_wal_monitor_v1.sh --verify           # about 1 minu
 sudo less -R /var/log/postgresql_wal_monitor.log
 ```
 
-- **Metrics:** `node_postgresql_wal_archive_*`, `node_postgresql_wal_slot_*` (one series per slot, with the labels `slot` and `slot_type`), `node_postgresql_pgbackrest_check_*` and `node_postgresql_pgbackrest_verify_*`. The slot holding the most WAL: `topk(1, node_postgresql_wal_slot_retained_bytes)`. All of them are on [the backups dashboard](#the-backups-dashboard).
+- **Metrics:** `node_postgresql_wal_archive_*`, `node_postgresql_wal_slot_*` (one series per slot, with the labels `slot` and `slot_type`), `node_postgresql_pgbackrest_check_*` and `node_postgresql_pgbackrest_verify_*`. The slot holding the most WAL: `topk(1, node_postgresql_wal_slot_retained_bytes)`. How much more WAL a slot may hold before PostgreSQL invalidates it (`max_slot_wal_keep_size`): `node_postgresql_wal_slot_safe_bytes`, negative once it is past the limit, and missing on a server without one. All of them are on [the backups dashboard](#the-backups-dashboard).
 - **Make it fire:** `labapp scenario run abandoned-slot` leaves a slot that nobody reads. To make archiving fail, add an inline policy that denies `s3:*` on the bucket to the server's role (`terraform output postgresql_iam_role`), and delete it afterwards.
-- **Only the primary is watched.** In recovery (a replica, or a point-in-time recovery not ended yet) a run removes the monitor's metrics and ends with exit 0.
+- **Only the primary is watched.** In recovery (a replica, or a point-in-time recovery not ended yet) a run removes the monitor's metrics and ends with exit 0. The replica has the monitor too: it starts watching once the replica is promoted.
 
 Good to know, from the drill below:
 
@@ -341,11 +354,12 @@ Good to know, from the drill below:
 Grafana's **Lab → PostgreSQL backups detail** shows both scripts' metrics. The playbook loads it from dba-ops-scripts (`postgresql_prod_backup_scripts/grafana/`): the file production imports, unchanged.
 
 - **Summary:** the oldest full, incremental and pg_dump backup, the VMs with failures, the lowest `/backup` free space, and the tables **Every VM** and **pg_dump**. Then WAL archiving: the VMs with archiving not OK, the oldest WAL waiting, the WAL dropped in 7 days, the lowest `pg_wal` disk free, the slot holding the most WAL, check or verify failing, and the table **WAL archiving**.
-- **Then a row each** for full backups, incremental backups, pg_dump, WAL archiving, replication slots, and `pgbackrest check` and `verify`: ages, results, run times and sizes over time.
+- **Then a row each** for full backups, incremental backups, pg_dump, WAL archiving, replication slots, and `pgbackrest check` and `verify`: ages, results, run times and sizes over time. The slots table's **Until lost** is the WAL a slot may still hold before PostgreSQL invalidates it: orange under 2 GB, red under 1 GB.
 - **At the top:** Environment (the data source: the lab has one, its Prometheus) and VM.
 - **A new lab shows** the first full backup, archiving from the first minute, and `check` from the first :15. The incremental, pg_dump and verify panels stay empty until their first run (the schedules above, or by hand). Prometheus keeps 1 day, so the 7-day panels show at most a day.
 - **Not loaded: its sister, PostgreSQL backups overview,** for production with several environments. It has one block per environment, each the detail's Summary with its own data source. Grafana asks for those data sources on import (Dashboards → Import); its file provisioning, which the lab uses, doesn't fill them in.
-- **Grafana's version:** the dashboards were built and checked on Grafana 11.1.13, production's version, imported by hand. The lab runs 13.3.0, unless you deploy with `-e prometheus_grafana_grafana_image=grafana/grafana:11.1.13`. Loaded by the deploy (added 3 December 2026): not tested yet.
+- **Grafana's version:** the dashboards were built and checked on Grafana 11.1.13, production's version, imported by hand. The lab runs 13.3.0, unless you deploy with `-e prometheus_grafana_grafana_image=grafana/grafana:11.1.13`. On 13.3.0 every panel's query answers once its script has run (deploy of 6 December 2026).
+- **A server's first backup of each kind is missing** from the run time and size panels: they draw a point when the backup's date changes, and the first date has no earlier one to differ from. The ages and results show it.
 
 ### pgBackRest's settings
 
@@ -384,6 +398,61 @@ How the bucket is set up, and why:
 - **Versioning as a safety net:** whatever pgBackRest deletes or overwrites stays recoverable as an older version for 7 days, then S3 removes it. Unfinished uploads are aborted after a day.
 - **Destroyed with the lab:** `terraform destroy` deletes every object and version, then the bucket. No Object Lock, which would keep the bucket after the lab is gone.
 - **Not for production as is:** a second copy (another region or AWS account), Object Lock against deletion, and the passphrase kept outside AWS too belong there.
+
+## A replica, on demand
+
+`postgresql-replica`: a streaming replica of `postgresql-source`, asynchronous, through a replication slot, over TLS. It is built from the latest backup in pgBackRest's repository, as production builds them. Add it when you need it:
+
+```bash
+cd labs/postgresql-single/terraform
+terraform apply -var postgresql_replica=true    # one more server, about $0.03 per hour
+
+cd ../ansible
+ansible-playbook site.yml                        # sets it up like the source, then builds it (replica.yml)
+```
+
+What the playbook does:
+
+1. **The replica** gets what every PostgreSQL server gets: its disks, PostgreSQL with its own certificate, pgBackRest's configuration (no stanza: the repository is the source's) and node_exporter.
+2. **On the source:** the user `replicator` (`REPLICATION`, at most 5 connections), a `hostssl` line for it from the replica's IP only, and a physical replication slot `postgresql_replica`: the source keeps every WAL file the replica hasn't received.
+3. **On the replica:** `pgbackrest restore --type=standby` of the latest backup. It replays the WAL from the bucket (`restore_command`), then streams from the source through the slot, with `sslmode=require`. The connection settings are in `postgresql.auto.conf`, the password in `~postgres/.pgpass`.
+4. **Checks:** the playbook waits until the replica streams, and fails if the source doesn't see the connection encrypted. Then the replica is registered in PMM and gets the WAL monitor, which waits while it is a replica.
+
+A replica that is a standby already is left alone: running the playbook again changes nothing. `ansible-playbook replica.yml` runs only these steps. To build it again from scratch, remove it and add it again.
+
+Watch it:
+
+```sql
+-- on the source
+SELECT application_name, state, sync_state, write_lag, replay_lag FROM pg_stat_replication;
+SELECT r.application_name, s.ssl, s.version FROM pg_stat_replication r JOIN pg_stat_ssl s USING (pid);
+SELECT slot_name, active, wal_status, pg_size_pretty(safe_wal_size) FROM pg_replication_slots;
+-- on the replica
+SELECT status, sender_host, slot_name FROM pg_stat_wal_receiver;
+SELECT pg_is_in_recovery(), now() - pg_last_xact_replay_timestamp() AS replay_delay;
+```
+
+**Remove it:** `terraform apply` without the variable. The slot stays on the source, as when a production replica goes away without being decommissioned: the source keeps WAL for it, the WAL monitor reports it not in use, and the backups dashboard shows it holding more and more WAL. The last step of a decommission is to drop it:
+
+```bash
+ssh postgresql-source
+sudo -u postgres psql -c "SELECT pg_drop_replication_slot('postgresql_replica')"
+```
+
+The next playbook run removes the `hostssl` line. PMM keeps the removed server, shown as down, until you remove it in PMM's Inventory.
+
+Good to know:
+
+- **Asynchronous:** a commit on the source doesn't wait for the replica. At a failover, what the replica hadn't received yet is lost.
+- **`max_slot_wal_keep_size = 5GB`** (`conf.d/01-lab.conf`): a slot can't make the source keep more than 5 GB of WAL. A replica that falls that far behind, or a slot nobody reads, is invalidated (lost) instead of filling `pg_wal`'s disk. `node_postgresql_wal_slot_safe_bytes` (Until lost, on the backups dashboard) shows how much WAL is left before that.
+- **A lost slot doesn't need a new replica, but it needs a new slot.** The replica reads the WAL it missed from the bucket (`restore_command`), then streams through the lost slot again. The slot keeps no WAL for it any more, though, and `wal_status` no longer says `lost` (it shows `unreserved`); only `invalidation_reason` does. The WAL monitor reports it lost. Create it again (the replica is down for seconds):
+  ```bash
+  ssh postgresql-replica 'sudo systemctl stop postgresql-17'
+  ssh postgresql-source "sudo -u postgres psql -c \"SELECT pg_drop_replication_slot('postgresql_replica')\" -c \"SELECT pg_create_physical_replication_slot('postgresql_replica', true)\""
+  ssh postgresql-replica 'sudo systemctl start postgresql-17'
+  ```
+- **`hot_standby_feedback` is off** (PostgreSQL's default): a long query on the replica can be cancelled when VACUUM on the source removes rows it still reads (`canceling statement due to conflict with recovery`).
+- **The source's settings come along** with the restore (`conf.d/`, `pg_hba.conf`): the playbook writes the replica's own again before it starts.
 
 ## Reset the shop database
 
@@ -456,3 +525,12 @@ The deploy of 28 November 2026, from scratch (Terraform 134 s, playbook 917 s), 
 - **PostgreSQL stopped:** "no answer" was logged, and the WAL waiting and `pg_wal` still came in from the disk. **Frozen** (the postmaster stopped with `SIGSTOP`): the run ended after 22 s, with "no answer within 20s".
 - **Point-in-time recovery with pause:** while paused in recovery, the metrics were removed and `--check` ended with exit 0. After the resume, on timeline 2, the next run logged "archiving works" and `--check` passed.
 - **Run locks:** a second `--verify` during the first was refused, and `--archive_status` ran every minute during `--verify`.
+
+The deploy of 6 December 2026, from scratch (Terraform 142 s, playbook 913 s), checked TLS, the replica and the slot limit (PostgreSQL 17, Grafana 13.3.0):
+- **TLS:** the lab CA was created on the Ansible machine and signed `postgresql-source`'s certificate (its name and IP in it, `openssl verify` OK). The labapp probe and the shop workload connected with TLSv1.3 by themselves; PMM's agent connects locally without. SELinux enforcing: no denial, the key in `/etc/pki/tls/private` included.
+- **Running the playbook again** changes nothing: without the replica (244 s) and with it (297 s).
+- **The backups dashboard** is in Grafana's folder "Lab"; every panel's query answers once its script has run, except the first backup in the run time and size panels (see [the backups dashboard](#the-backups-dashboard)).
+- **`max_slot_wal_keep_size`:** `abandoned-slot`'s slot showed 5.3 GB until lost. Lowered to 64 MB with `ALTER SYSTEM`: -11 MB, and "past max_slot_wal_keep_size: lost at the next checkpoint". After a `CHECKPOINT` the slot was lost, logged, without `safe_bytes`.
+- **The replica** (Terraform 50 s, playbook 392 s): restored from the first full backup and streaming after 10 s, over TLSv1.3 (`TLS_AES_256_GCM_SHA384`), async, with its own certificate. `replicator` without TLS was refused: `no pg_hba.conf entry for replication connection ... no encryption`. The WAL monitor on the replica waits (exit 0, no metrics); PMM monitors it.
+- **The replica's slot lost** (replica stopped, 138 MB of WAL with the limit at 64 MB, `CHECKPOINT`): started again, the replica read the missing WAL from the bucket and streamed through the lost slot again, `wal_status` `unreserved`, `invalidation_reason` `wal_removed`. The WAL monitor first reported the slot healthy again; it now reads `invalidation_reason` and reports it lost. Created again (the three commands above): reserved and streaming, the replica down for 20 s.
+- **The replica removed:** its slot stayed, not in use, with "5.0G more before it is lost". The next playbook run removed its `hostssl` line (a reload). The slot dropped by hand, its metrics went with the next run. PMM keeps the server, its agent disconnected.

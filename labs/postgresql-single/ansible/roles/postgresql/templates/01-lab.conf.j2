@@ -52,6 +52,9 @@ summarize_wal = on
 max_wal_senders = 10
 max_replication_slots = 10
 hot_standby = on
+# The most WAL a replication slot may hold back. Past it PostgreSQL removes that WAL and the slot is lost (its replica or CDC
+# connector must start again from a new copy), but a slow or abandoned slot can't fill pg_wal's disk.
+max_slot_wal_keep_size = {{ postgresql_max_slot_wal_keep_size }}
 
 #------------------------------------------------------------------------------
 # Storage: EBS gp3 is SSD-backed

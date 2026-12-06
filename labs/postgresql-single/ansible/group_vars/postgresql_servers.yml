@@ -1,0 +1,36 @@
+---
+# Every PostgreSQL server: postgresql-source, and postgresql-replica while it exists (terraform apply -var postgresql_replica=true).
+# The source's own users and databases are in postgresql.yml, the replica's differences in postgresql_replica.yml.
+
+# PostgreSQL data on its own EBS volume, the pg_dump backups on another (Terraform creates both, the data_volume role mounts them):
+data_volume_mount_point: /var/lib/pgsql
+data_volume_extra_volumes:
+  - id: "{{ backup_volume_id }}"
+    mount_point: /backup
+
+# pgBackRest's stanza of this cluster: set up by the pgbackrest role, backed up by the postgresql_backup_script role's script. The
+# replica restores from it, and fetches WAL from it.
+pgbackrest_stanza: postgresql-single
+
+# PMM monitors PostgreSQL through pg_stat_monitor (installed by the postgresql role).
+# The monitoring user is set here, not left to the postgresql role's default, because the PMM registration
+# runs in a play of its own (site.yml, replica.yml), where that role's defaults are not loaded.
+postgresql_monitoring_user: pmm
+pmm_client_services:
+  - type: postgresql
+    name: "{{ inventory_hostname }}"
+    username: "{{ postgresql_monitoring_user }}"
+    password: "{{ postgresql_monitoring_password }}"
+    extra_args: --query-source=pgstatmonitor --auto-discovery-limit=10
+
+# pg_hba.conf, the same on every server, so a promoted replica lets in the same clients.
+# The applications: each user only to its own database, only from the PMM server (the application side).
+postgresql_pmm_server_address: "{{ hostvars[groups['pmm_server'][0]]['private_ip'] }}/32"
+postgresql_hba_rules:
+  - { database: bench, user: bench, address: "{{ postgresql_pmm_server_address }}" }
+  - { database: labapp, user: labapp, address: "{{ postgresql_pmm_server_address }}" }
+  - { database: shop, user: "shop_app,shop_reporting,shop_analytics,shop_batch,shop_support,shop_migrator,debezium", address: "{{ postgresql_pmm_server_address }}" }
+  - { database: all, user: dba, address: "{{ postgresql_pmm_server_address }}" }
+  - { database: all, user: pgwatch, address: "{{ postgresql_pmm_server_address }}" } # statistics of every database
+# Replication: the replication user (postgresql.yml), only from the replicas' IPs, only over TLS (hostssl).
+postgresql_replication_addresses: "{{ groups['postgresql_replica'] | default([]) | map('extract', hostvars, 'private_ip') | list }}"

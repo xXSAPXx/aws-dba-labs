@@ -1,0 +1,161 @@
+---
+# The replica: postgresql-replica, restored from the latest backup in pgBackRest's repository as a standby, then streaming from
+# postgresql-source over TLS. Only while the replica exists (terraform apply -var postgresql_replica=true): site.yml runs this at
+# the end, and it also runs on its own:
+#   ansible-playbook replica.yml
+# A replica that is a standby already is left alone. To build it again, remove it and add it again (terraform apply, then
+# terraform apply -var postgresql_replica=true), and run site.yml.
+#
+# 1. The replica: is it a standby already? Then there is nothing to build.
+# 2. The source: a new physical replication slot for it, so the source keeps every WAL file the replica hasn't received. The
+#    replication user and its pg_hba.conf line (TLS only, from the replica's IP) come with site.yml (group_vars).
+# 3. The replica: pgbackrest restore --type=standby (the latest backup; WAL from the bucket after it), its own settings again,
+#    then it streams from its slot with sslmode=require: encrypted, no certificate check.
+# 4. Monitoring: the replica in PMM, and the WAL monitor (it waits while the server is in recovery, watches once it is promoted).
+# The slot stays when the replica is removed: drop it on the source, as when a replica is decommissioned (the README).
+
+- name: Check whether the replica is a standby already
+  hosts: postgresql_replica
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Ask PostgreSQL whether it is in recovery
+      community.postgresql.postgresql_query:
+        query: SELECT pg_is_in_recovery() AS standby
+        login_db: postgres
+      become: true
+      become_user: postgres
+      register: replica_recovery
+
+    - name: Note whether it needs building
+      ansible.builtin.set_fact:
+        replica_build: "{{ not replica_recovery.query_result[0].standby }}"
+
+
+- name: Source - a new replication slot for each replica being built
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  tasks:
+    # A replica being built starts from a backup, so an old slot of its name (a removed replica's, or a lost one) is dropped. The
+    # new one reserves WAL at once: the source keeps every WAL file from now on, until the replica has received it.
+    - name: Drop the replica's old slot
+      community.postgresql.postgresql_slot:
+        name: "{{ item | replace('-', '_') }}"
+        state: absent
+        login_db: postgres
+      loop: "{{ groups['postgresql_replica'] | default([]) }}"
+      when: hostvars[item]['replica_build'] | default(false)
+      become: true
+      become_user: postgres
+
+    - name: Create the replica's slot
+      community.postgresql.postgresql_slot:
+        name: "{{ item | replace('-', '_') }}"
+        slot_type: physical
+        immediately_reserve: true
+        login_db: postgres
+      loop: "{{ groups['postgresql_replica'] | default([]) }}"
+      when: hostvars[item]['replica_build'] | default(false)
+      become: true
+      become_user: postgres
+
+
+- name: Replica - restore the latest backup as a standby, then stream from the source
+  hosts: postgresql_replica
+  become: true
+  gather_facts: false
+  vars:
+    replica_source: "{{ groups['postgresql'][0] }}"
+    replica_conninfo: >-
+      host={{ hostvars[replica_source]['private_ip'] }} port=5432 user={{ postgresql_replication_user }}
+      application_name={{ inventory_hostname }} sslmode=require
+  tasks:
+    # The replication user's password, for the replica's connection to the source: primary_conninfo names no password, libpq
+    # reads it from the postgres user's ~/.pgpass. Kept up to date on every run.
+    - name: Write the replication password (~postgres/.pgpass)
+      ansible.builtin.copy:
+        content: "{{ hostvars[replica_source]['private_ip'] }}:5432:replication:{{ postgresql_replication_user }}:{{ postgresql_replicator_password }}\n"
+        dest: /var/lib/pgsql/.pgpass
+        owner: postgres
+        group: postgres
+        mode: "0600"
+      no_log: true
+
+    - name: Leave a replica that is a standby already
+      ansible.builtin.meta: end_host
+      when: not replica_build
+
+    - name: Read the server's RAM and vCPUs (its settings are sized from them)
+      ansible.builtin.setup:
+        gather_subset: [hardware]
+
+    - name: Stop PostgreSQL (the empty cluster from site.yml's first play)
+      ansible.builtin.systemd_service:
+        name: "{{ postgresql_service }}"
+        state: stopped
+
+    # The latest backup (full, then incremental) into the data directory: delta (pgbackrest.conf) rewrites only what differs and
+    # removes the rest. --type=standby writes standby.signal and restore_command (archive-get: WAL from the bucket). The recovery
+    # options add the streaming: the source, the slot, and TLS. They go into postgresql.auto.conf.
+    - name: Restore the latest backup as a standby
+      ansible.builtin.command:
+        argv:
+          - pgbackrest
+          - --stanza={{ pgbackrest_stanza }}
+          - --type=standby
+          - --recovery-option=primary_conninfo={{ replica_conninfo }}
+          - --recovery-option=primary_slot_name={{ inventory_hostname | replace('-', '_') }}
+          - restore
+      become: true
+      become_user: postgres
+      changed_when: true
+
+    # The restore brought the source's settings and pg_hba.conf from the backup's time: this server's own again.
+    - name: Write this server's configuration
+      ansible.builtin.import_role:
+        name: postgresql
+        tasks_from: config.yml
+
+    - name: Start PostgreSQL as a standby
+      ansible.builtin.systemd_service:
+        name: "{{ postgresql_service }}"
+        state: started
+        enabled: true
+
+    - name: Apply a changed setting
+      ansible.builtin.meta: flush_handlers
+
+    # It replays the WAL from the bucket first, then streams the rest from the source.
+    - name: Wait until it streams from the source
+      community.postgresql.postgresql_query:
+        query: SELECT status FROM pg_stat_wal_receiver
+        login_db: postgres
+      become: true
+      become_user: postgres
+      register: replica_receiver
+      until: replica_receiver.query_result | length > 0 and replica_receiver.query_result[0].status == 'streaming'
+      retries: 30
+      delay: 10
+
+    - name: Check on the source that it streams over TLS
+      community.postgresql.postgresql_query:
+        query: >-
+          SELECT r.state, s.ssl, s.version FROM pg_stat_replication r JOIN pg_stat_ssl s USING (pid)
+          WHERE r.application_name = %(name)s
+        named_args:
+          name: "{{ inventory_hostname }}"
+        login_db: postgres
+      delegate_to: "{{ replica_source }}"
+      become: true
+      become_user: postgres
+      register: replica_sender
+      failed_when: replica_sender.query_result | length == 0 or not replica_sender.query_result[0].ssl
+
+
+- name: Monitor the replica
+  hosts: postgresql_replica
+  become: true
+  roles:
+    - pmm_client
+    - postgresql_wal_monitor

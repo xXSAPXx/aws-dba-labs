@@ -129,6 +129,35 @@ module "postgresql_ec2_instance" {
 }
 
 
+# The replica: only while var.postgresql_replica is true (terraform apply -var postgresql_replica=true).
+# The same server as postgresql-source, with the same IAM role: it restores from the source's backups in the bucket, reads the
+# repository's passphrase, and fetches WAL from the bucket when streaming can't give it.
+######################################################################################
+module "postgresql_replica" {
+  source = "../../../modules/db_server"
+  count  = var.postgresql_replica ? 1 : 0
+
+  vpc_id                = module.vpc.vpc_id
+  vpc_cidr_block        = module.vpc.vpc_cidr_block
+  db_ports              = [5432, 9100] # PostgreSQL, node_exporter (for Prometheus on the PMM server)
+  sec_group_name        = "PostgreSQL_Replica_SG"
+  sec_group_description = "Allow SSH / PMM and PostgreSQL Ports"
+
+  name                 = "postgresql-replica"
+  ami_id               = data.aws_ami.rocky_10.id
+  instance_type        = var.postgresql_instance_type
+  cpu_credits          = var.cpu_credits
+  key_name             = var.aws_key_pair
+  subnet_id            = module.vpc.private_subnet_1_id
+  iam_instance_profile = module.postgresql_role.instance_profile_name
+
+  volume_size        = 10
+  volume_type        = "gp3"
+  data_volume_size   = var.postgresql_data_volume_size
+  backup_volume_size = var.postgresql_backup_volume_size
+}
+
+
 # Monitoring: the PMM server's IAM role, so Prometheus (next to PMM) finds the lab's servers by their tags
 ######################################################################################
 module "monitoring_role" {

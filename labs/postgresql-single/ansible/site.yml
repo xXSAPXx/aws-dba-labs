@@ -14,6 +14,11 @@
         name: pmm_server
         tasks_from: password
 
+    # Before the PostgreSQL servers ask it to sign their certificates (TLS). Only the task file: the role would bring its
+    # dependencies (percona_release) to this machine.
+    - name: The lab CA
+      ansible.builtin.import_tasks: roles/postgresql/tasks/ca.yml
+
 - name: Wait for the servers (right after terraform apply they may still be booting)
   hosts: all
   gather_facts: false
@@ -22,10 +27,10 @@
       ansible.builtin.wait_for_connection:
         timeout: 300
 
-# The two servers don't need each other for their own installation. With strategy "free" each one works
-# through its own list without waiting for the other at every step; the `when` picks each server's roles
-# by its group. On a new lab the PMM server starts at once; only the PostgreSQL server waits for the NAT gateway.
-- name: Set up the PMM server and the PostgreSQL server, each at its own pace
+# The servers don't need each other for their own installation. With strategy "free" each one works
+# through its own list without waiting for the others at every step; the `when` picks each server's roles
+# by its group. On a new lab the PMM server starts at once; only the PostgreSQL servers wait for the NAT gateway.
+- name: Set up the PMM server and the PostgreSQL servers, each at its own pace
   hosts: all
   become: true
   strategy: ansible.builtin.free
@@ -50,19 +55,21 @@
       when: "'pmm_server' in group_names"
     - role: postgresql_client # psql and pgbench on the PMM server, the application side
       when: "'pmm_server' in group_names"
+    # The PostgreSQL servers (postgresql_servers): postgresql-source, and postgresql-replica while it exists. The replica's data
+    # and replication come at the end (replica.yml); until then it is an empty cluster.
     - role: data_volume # before PostgreSQL is installed: its files go to the data disk
-      when: "'postgresql' in group_names"
-    - role: postgresql
-      when: "'postgresql' in group_names"
-    - role: pgbackrest # the stanza in the S3 bucket (encrypted), then WAL archiving (a restart), then a check
-      when: "'postgresql' in group_names"
+      when: "'postgresql_servers' in group_names"
+    - role: postgresql # with TLS: the server's own key and certificate, signed by the lab CA
+      when: "'postgresql_servers' in group_names"
+    - role: pgbackrest # the stanza in the S3 bucket (encrypted), then WAL archiving (a restart), then a check; a replica: only the configuration
+      when: "'postgresql_servers' in group_names"
     - role: postgresql_backup_script # the backup script from dba-ops-scripts, its log rotation and cron
       when: "'postgresql' in group_names"
     - role: postgresql_tools
-      when: "'postgresql' in group_names"
+      when: "'postgresql_servers' in group_names"
     - role: node_exporter # for Prometheus; its textfile collector will read the backup scripts' metrics
-      when: "'postgresql' in group_names"
-    - role: postgresql_wal_monitor # the WAL archiving monitor from dba-ops-scripts, after node_exporter: it writes into its folder
+      when: "'postgresql_servers' in group_names"
+    - role: postgresql_wal_monitor # the WAL archiving monitor from dba-ops-scripts, after node_exporter: it writes into its folder (a replica: replica.yml)
       when: "'postgresql' in group_names"
 
 # From here on the steps need both servers: PMM must be running before a server registers with it,
@@ -111,3 +118,8 @@
       ansible.builtin.import_role:
         name: postgresql_backup_script
         tasks_from: first_full.yml
+
+# Last, once there is a backup: the replica, restored from it, only while it exists (terraform apply -var postgresql_replica=true).
+# Without one, its plays find no hosts and end at once.
+- name: Build the replica
+  ansible.builtin.import_playbook: replica.yml

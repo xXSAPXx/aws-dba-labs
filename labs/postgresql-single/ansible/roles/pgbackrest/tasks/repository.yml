@@ -1,0 +1,39 @@
+---
+# The repository: its stanza, WAL archiving (a restart), and a check. Only where pgbackrest_setup_repository is on (the source): a
+# replica uses the source's repository, and archives only once it is promoted (archive_mode comes with the restore).
+
+# The stanza: the repository's control files (archive.info, backup.info) with this cluster's version and system
+# identifier, so the repository accepts WAL and backups only from this cluster. Created once: a new lab's
+# bucket is empty, and info answers code 1, "missing stanza path".
+- name: Look up the stanza in the repository
+  ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} --output=json info
+  register: pgbackrest_info
+  changed_when: false
+  become: true
+  become_user: postgres
+
+- name: Create the stanza
+  ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} stanza-create
+  when: (pgbackrest_info.stdout | from_json)[0].status.code == 1
+  changed_when: true # it runs only when the stanza is missing, and then creates it
+  become: true
+  become_user: postgres
+
+- name: Turn on WAL archiving
+  ansible.builtin.template:
+    src: 02-pgbackrest.conf.j2
+    dest: "{{ pgbackrest_pg_path }}/conf.d/02-pgbackrest.conf"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Restart PostgreSQL
+
+- name: Apply the restart before the check
+  ansible.builtin.meta: flush_handlers
+
+# Forces a WAL switch and waits until that segment is in the bucket: every run proves PostgreSQL → pgBackRest → S3.
+- name: Check that WAL reaches the repository
+  ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} check
+  changed_when: false
+  become: true
+  become_user: postgres

@@ -1,0 +1,23 @@
+---
+# The lab CA, on the Ansible machine (site.yml's first play): made once and kept with the lab's passwords in credentials/
+# (git-ignored), so every deploy reuses it, like an internal CA in production. It signs every PostgreSQL server's certificate
+# (tls.yml). A client that checks certificates (verify-full) needs only lab-ca.crt. lab-ca.key signs: keep it like a password.
+
+- name: Create the credentials folder
+  ansible.builtin.file:
+    path: "{{ postgresql_tls_ca_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Create the lab CA (once)
+  ansible.builtin.shell: |
+    set -eo pipefail
+    umask 077
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out lab-ca.key
+    openssl req -x509 -new -key lab-ca.key -sha256 -days {{ postgresql_tls_ca_days }} -subj "/CN={{ postgresql_tls_ca_name }}" \
+      -addext "basicConstraints = critical, CA:TRUE" -addext "keyUsage = critical, keyCertSign, cRLSign" -out lab-ca.crt
+    chmod 644 lab-ca.crt
+  args:
+    chdir: "{{ postgresql_tls_ca_dir }}"
+    creates: "{{ postgresql_tls_ca_dir }}/lab-ca.crt"
+    executable: /bin/bash

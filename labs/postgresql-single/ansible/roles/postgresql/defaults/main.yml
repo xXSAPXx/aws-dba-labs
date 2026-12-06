@@ -34,6 +34,26 @@ postgresql_lock_timeout: 5s
 # replication), for slightly more WAL. Changing it restarts PostgreSQL.
 postgresql_wal_level: logical
 
+# The most WAL a replication slot may hold back. Past it PostgreSQL removes that WAL and the slot is lost: its replica or CDC
+# connector must start again from a new copy, but a slow or abandoned slot can't fill pg_wal's disk and stop the server. The data
+# volume (20 GB) holds about 2 GB of data, up to max_wal_size (2 GB) of normal WAL, and at most this behind a slot.
+postgresql_max_slot_wal_keep_size: 5GB
+
+# The replicas' replication user, and their IPs: pg_hba.conf lets it in only from those, only over TLS (hostssl). Set by the lab
+# (group_vars): the user in postgresql_app_users, the addresses from the inventory.
+postgresql_replication_user: replicator
+postgresql_replication_addresses: []
+
+# Create the users, databases and extensions (objects.yml). Off on a replica: they come with the source's data.
+postgresql_create_objects: true
+
+# TLS (tls.yml): each server's own key and certificate, outside the data directory; the lab CA that signs them (ca.yml) lives on
+# the Ansible machine, next to the lab's passwords (its settings: group_vars/all.yml).
+postgresql_tls_key: /etc/pki/tls/private/postgresql.key
+postgresql_tls_cert: /etc/pki/tls/certs/postgresql.crt
+postgresql_tls_ca_cert: /etc/pki/tls/certs/lab-ca.crt
+postgresql_tls_days: 825
+
 # Audit with pgAudit: the statement classes logged for every user, as "AUDIT:" lines in the server log.
 #   ddl: CREATE, ALTER, DROP of any object.   role: GRANT, REVOKE, CREATE / ALTER / DROP ROLE.
 # Other classes: read, write (INSERT, UPDATE, DELETE, TRUNCATE), function, misc, misc_set, all. none = off.

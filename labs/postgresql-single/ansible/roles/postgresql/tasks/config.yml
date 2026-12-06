@@ -1,0 +1,39 @@
+---
+# The configuration: conf.d (the lab settings, TLS) and pg_hba.conf. From main.yml, and from replica.yml after a replica's restore,
+# which brings the source's files from the backup's time: a replica gets its own again (sized from its RAM).
+
+- name: Include conf.d from postgresql.conf
+  ansible.builtin.lineinfile:
+    path: "{{ postgresql_data_dir }}/postgresql.conf"
+    regexp: "^#?include_dir ="
+    line: "include_dir = 'conf.d'"
+  notify: Restart PostgreSQL
+
+- name: Create conf.d
+  ansible.builtin.file:
+    path: "{{ postgresql_data_dir }}/conf.d"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0700"
+
+- name: Write the lab settings
+  ansible.builtin.template:
+    src: 01-lab.conf.j2
+    dest: "{{ postgresql_data_dir }}/conf.d/01-lab.conf"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Restart PostgreSQL
+
+- name: Set up TLS
+  ansible.builtin.import_tasks: tls.yml
+
+- name: Write pg_hba.conf
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "{{ postgresql_data_dir }}/pg_hba.conf"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Reload PostgreSQL

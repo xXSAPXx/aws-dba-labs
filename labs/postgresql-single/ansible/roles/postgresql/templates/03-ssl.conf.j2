@@ -1,0 +1,13 @@
+# Managed by Ansible (role: postgresql). Re-running the playbook overwrites manual changes.
+# ALTER SYSTEM (postgresql.auto.conf) still overrides these settings.
+
+#------------------------------------------------------------------------------
+# TLS: this server's own certificate, signed by the lab CA
+#------------------------------------------------------------------------------
+# The client decides how much it checks. sslmode=prefer (libpq's default: psql, labapp) uses TLS when the server offers it.
+# require: TLS or nothing, no certificate check (the replicas). verify-full: also the certificate, against lab-ca.crt, and this
+# server's name or IP in it. pg_hba.conf's hostssl lines accept only TLS connections (the replication user).
+ssl = on
+# Outside the data directory: a restore or a base backup doesn't copy them, every server has its own.
+ssl_cert_file = '{{ postgresql_tls_cert }}'
+ssl_key_file = '{{ postgresql_tls_key }}'
