@@ -9,6 +9,25 @@ Hands-on database labs on AWS that simulate a production environment. Each lab i
 3. **Break / fix:** kill nodes, fill disks, restore from backup, and watch it all in PMM. Re-running the playbook resets the configuration to a known-good state.
 4. **Tear down:** `terraform destroy` removes everything.
 
+Each lab is a rehearsal for production: production's own scripts, dashboards and settings run in it first, and what the lab finds goes back.
+
+```mermaid
+flowchart LR
+    prod["Production's scripts,<br/>dashboards and settings<br/>(dba-ops-scripts, grafana-dashboards)"]
+    deploy["1. Deploy<br/>terraform apply<br/>ansible-playbook site.yml"]
+    load["2. Load<br/>a simulated application:<br/>sportsbook or shop"]
+    drill["3. Break / fix<br/>incidents, failovers,<br/>backups and restores"]
+    watch["Watch it<br/>PMM, Grafana,<br/>the availability probe"]
+    destroy["4. Tear down<br/>terraform destroy"]
+    findings["Tested changes<br/>and findings"]
+
+    prod --> deploy --> load --> drill --> destroy
+    drill -->|"re-run the playbook:<br/>a known-good state"| load
+    load -.-> watch
+    drill -.-> watch
+    drill --> findings --> prod
+```
+
 ## Labs
 
 | Lab | What it deploys | Status |
@@ -18,6 +37,42 @@ Hands-on database labs on AWS that simulate a production environment. Each lab i
 | postgresql-patroni | Patroni HA cluster with etcd, pgBackRest backups to S3 | Planned |
 | pxc | Percona XtraDB Cluster | Planned |
 | mongodb-replicaset | MongoDB replica set | Planned |
+
+## What a lab looks like
+
+Every lab has its own VPC. Only your IP reaches it, and only through the PMM server.
+
+```mermaid
+flowchart TB
+    you(["You<br/>SSH, PMM and Grafana from your IP only"])
+
+    subgraph vpc["The lab's VPC"]
+        subgraph public["Public subnet"]
+            pmm["PMM server, also the SSH jump host<br/>PMM 3, Prometheus and Grafana in Docker<br/>the simulated application, Liquibase"]
+            nat["NAT gateway"]
+        end
+        subgraph private["Private subnets"]
+            db["Database server<br/>MySQL 8.4 or PostgreSQL 17<br/>PMM client, node_exporter, backup scripts"]
+            replica["Replica<br/>on demand"]
+            proxysql["ProxySQL, 3 nodes<br/>behind an internal load balancer<br/>on demand, MySQL lab"]
+        end
+    end
+
+    s3[("S3 backup bucket<br/>encrypted, versioned")]
+    secrets["Secrets Manager<br/>backup encryption key"]
+
+    you --> pmm
+    pmm -->|"application traffic"| db
+    pmm -.->|"or through ProxySQL"| proxysql
+    proxysql --> db
+    proxysql --> replica
+    db -->|"replication over TLS"| replica
+    db -->|"backups"| s3
+    s3 -->|"the replica is built<br/>from the latest backup"| replica
+    db -.->|"the key, through its IAM role"| secrets
+    db -.->|"metrics"| pmm
+    db -->|"packages"| nat
+```
 
 ## Repository layout
 
@@ -80,6 +135,3 @@ labs/<lab>/
 ## Cost
 
 Labs are meant to run for a few hours and then be destroyed. Always run `terraform destroy` when you finish: the NAT gateway alone costs about $1 a day if left running. Every resource is tagged with `Lab = <lab name>`, so you can find leftovers and track spend per lab.
-
-## Proposed Architecture
-<img width="550" alt="PG_infra" src="https://github.com/user-attachments/assets/f33a2212-26e5-40c1-a6e1-b06265be7d83" />
