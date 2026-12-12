@@ -275,6 +275,18 @@ A plain `terraform apply` removes the nodes, the load balancer and the DNS zone 
 - **The two user rules:**
   - rule 15 (a service reading the member tables, to the source) becomes `sb_app` reading `players`;
   - rule 17 (a consumer whose statements all go to the source) becomes `sb_feed`.
+- **Three routing fixes** (production doesn't have them yet):
+  - **Rule 10, locking reads to the source:** production's catches only `FOR UPDATE`. `FOR SHARE` and `LOCK IN SHARE MODE` matched `^SELECT` (rule 20) and went to the replicas, where their lock protects nothing.
+  - **Rule 11, new: named locks to the source** (`GET_LOCK`, `RELEASE_LOCK`, `RELEASE_ALL_LOCKS`, `IS_FREE_LOCK`, `IS_USED_LOCK`). On the replicas, two sessions could each hold the "same" lock on a different server.
+  - **Rule 40, `^CALL get`:** production's `^CALL get*` means "ge" followed by any number of t's, so every procedure starting with "ge" went to the replicas, where a procedure that writes fails (error 1290, read-only).
+
+  To check where a statement went, run it through the load balancer, then on a node:
+  ```sql
+  SELECT hostgroup, digest_text, count_star FROM stats_mysql_query_digest
+  WHERE digest_text REGEXP 'FOR UPDATE|FOR SHARE|LOCK IN SHARE MODE|GET_LOCK|RELEASE_LOCK|^CALL';
+  SELECT hostgroup, hostname, errno, count_star, last_error FROM stats_mysql_errors WHERE errno = 1290;
+  ```
+- **A hung server out of the reads within seconds:** `connect_timeout_server` 2 s, `monitor_ping_interval` 8 s and `monitor_ping_max_failures` 3, where production has 10 s, 200 s and 5 (see the replica that hangs, below).
 
 **Two of the file's settings are off, here as in production.** `set_query_lock_on_hostgroup=true` and `eventslog_default_log=true` are numbers in ProxySQL, not true/false settings, and it reads `true` as 0. So the session lock is off (its default is on), and nothing goes to the query log. The lab keeps production's file as it is until that is decided; `=1` turns them on. The file's other `true` settings are true/false settings and work. To see them on a node:
 ```sql
@@ -292,11 +304,17 @@ SELECT hostgroup_id, hostname, max_connections FROM runtime_mysql_servers;
 SELECT hostgroup, srv_host, status, ConnUsed, ConnFree FROM stats_mysql_connection_pool;
 ```
 
-**A replica that hangs stays in the reads, with production's monitor settings.** Found on 6 December 2026: the replica's host ran out of memory and stopped answering without going down, and ProxySQL kept it `ONLINE` until the host was rebooted 14 minutes later.
-- **Its connections time out instead of failing:** each attempt takes `connect_timeout_server`, 10 s in production's file (ProxySQL's default is 1 s), so `shun_on_failures` (5 errors within one second) never counts enough.
+**With production's monitor settings, a replica that hangs stays in the reads.** Found on 6 December 2026: the replica's host ran out of memory and stopped answering without going down, and ProxySQL kept it `ONLINE` until the host was rebooted 14 minutes later.
+- **Its connections time out instead of failing:** each attempt may take `connect_timeout_server`, 10 s in production's file. That is the whole wait (`connect_timeout_server_max`, 10 s), so the query fails (error 9001) but no attempt does, and `shun_on_failures` (5 failed attempts within one second) never counts one.
 - **The replication lag check times out too** (`timeout check`, every 10 s). That is not a replica answering without a lag, so `monitor_slave_lag_when_null` doesn't apply.
-- **Missed pings come late:** after 5 in a row (`monitor_ping_max_failures`; default 3), ProxySQL kills all its connections to the server. Production's file pings every 200 s (`monitor_ping_interval`; default 8 s), so that takes about 17 minutes. The documentation doesn't say it takes the server out of the reads, and it wasn't reached here.
+- **Missed pings come late:** production's file pings every 200 s (`monitor_ping_interval`) and waits for 5 missed in a row (`monitor_ping_max_failures`), about 17 minutes.
 - **It stopped the whole sportsbook, writes included.** Every read waited 10 s and then failed, the workers backed up, and successful transactions fell from 10,000–27,000 to about 200 per 2 minutes. The probe through ProxySQL failed its reads; its writes, to the source, kept working.
+
+**The lab's fix: three settings** (tested on 12 December 2026, below):
+- **`connect_timeout_server` 2 s** (ProxySQL's default 1 s, plus 1 s of headroom): an attempt to a hung server fails after 2 s, and the query tries again. With a busy sportsbook, 5 failures in one second shun the server within seconds, and the query's next try goes to the source.
+- **`monitor_ping_interval` 8 s and `monitor_ping_max_failures` 3** (ProxySQL's defaults): after 3 missed pings in a row, about 25 s, ProxySQL shuns the server and kills its connections ("missed 3 heartbeats, shunning it and killing all the connections" in its log). That ends the queries stuck on it, and their next try goes to the source. It also catches a hang without traffic.
+- **Both are needed.** A shun for failures lasts 10 s (`shun_recovery_time_sec`), then the server is tried again. A shun for missed pings lasts until the server answers a ping again.
+- **Coming back:** the first good ping puts the replica back, 4 to 9 s before the lag check takes it out again for its lag. In those seconds, a few reads got data about 4 minutes old.
 
 ProxySQL reads the file on its first start only. After that, a changed file goes in as the company's Jenkins job does it, without a restart: `roles/proxysql/files/reload-from-config.sql`, from the ProxySQL notes in select-star-from-brain. For every module it saves runtime to memory, then runs `LOAD … FROM CONFIG`, memory to disk, disk to memory, and memory to runtime. `LOAD … FROM CONFIG` only adds and replaces rows: a row deleted from the file stays in ProxySQL.
 
@@ -525,7 +543,39 @@ The deploy of 6 December 2026, with the replica and ProxySQL (Percona Server 8.4
   - `xbcrypt` with an empty key file fails without writing anything; it aborts with a core dump.
 - **The backups dashboard's fix for a server's first backup** (dba-ops-scripts, 6 December), with MySQL backups detail imported by hand into Grafana 13.3.0. The source's first full, incremental and MySQL Shell backup were each drawn once, where the old queries drew none. The second full and incremental backups were drawn once each by both.
 
+The deploy of 12 December 2026, with the replica and ProxySQL (Terraform 206 s, the playbook 993 s: 19 min 59 s), checked what 12 December added. The tests ran through a node's own port, as a test user without a connection limit, added to that node's runtime only.
+- **ProxySQL's connection caps** (35, 18 and 53, on every node), on `proxysql-1`:
+  - 80 reads of 15 s at once: 53 ran on the replica and 18 on the source. The other 9 waited 10 s and failed at ProxySQL (error 9001, `Max connect timeout reached while reaching hostgroup 2`).
+  - 45 writes of 15 s at once: hostgroup 1 stopped at 35, the sportsbook's 7 connections included, so 28 ran. The other 17 failed with error 9001 after 10 s. The cap is shared by all users.
+  - MySQL peaked at 78 connections on the replica and 75 on the source (`max_connections` 200), and refused none. Both servers stayed `ONLINE`.
+- **The routing fixes (rules 10, 11, 40)** on `proxysql-1`, and production's rules on `proxysql-2` (in its runtime only, then loaded back from its disk):
+
+  | Statement | Production's rules | The fixes |
+  |---|---|---|
+  | `FOR UPDATE` | source | source |
+  | `FOR SHARE`, `LOCK IN SHARE MODE` | replica | source |
+  | `GET_LOCK`, `RELEASE_LOCK` | replica | source |
+  | `CALL get_value()` (reads) | replica | replica |
+  | `CALL generate_value()` (writes) | replica: error 1290 | source |
+
+  Two sessions asking for the same named lock: the second always got 0, with both. With production's rules, both sessions happened to land on the only replica. With two replicas, each can get the lock on a different one.
+- **Not fixed by the rules, the same with both:**
+  - `SELECT ROW_COUNT()` after an `UPDATE` is a read, so it went to the reads and answered 0, not 1. The affected rows the client gets back from the `UPDATE` itself are right.
+  - A user variable set by a read (`SELECT v INTO @x`) exists only on the server that ran it. The `INSERT` that used it ran on the source, where `@x` was NULL (error 1048).
+  - `LAST_INSERT_ID()` was right: ProxySQL sent it to the source, where the `INSERT` ran, whatever the rules say.
+  - A read right after a write can miss it: once, `MAX(id)` on the replica was one row behind.
+- **A replica that hangs:** MySQL on the replica frozen with `kill -STOP` for 5 minutes, and one read a second through each node (about 300 a node). A `systemd-run` timer sent `kill -CONT`.
+  - First with different settings on each node, in their runtime only:
+
+    | Node | Settings | Out of the reads | Failed reads |
+    |---|---|---|---|
+    | `proxysql-2` | production's | never, in the 5 minutes | 267, each after 10 s (error 9001) |
+    | `proxysql-3` | pings every 8 s, 3 missed | after 26 s, for missed pings | 22, all in the first 30 s |
+    | `proxysql-1` | the same, and `connect_timeout_server` 2 s | after 4 s, for failures; then for missed pings | 0 |
+
+  - Then the three settings on every node, from the playbook (`proxysql.yml -t config`, 46 s): each node took the replica out 3 s after the freeze, and for good after one or two 10 s retries. 1 read failed out of about 900: it was running on the replica when MySQL froze, and still waiting at the probe's limit of 30 s. Others caught there took 26 to 28 s, then got their answer.
+  - The sportsbook kept up with its target rate both times. Its failed reads in the 10 minutes around the freeze: about 460 with `proxysql-2` on production's settings (its share of the traffic), 3 with the fix on every node. Lock timeouts, as in any 10 minutes, aren't counted.
+  - After the freeze, the replica was back in the reads within a minute, after the short return and the shun for its lag (218 to 241 s behind) described above.
+
 Not tested yet:
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
-- **ProxySQL's defaults against a hung replica:** which of `monitor_ping_interval`, `monitor_ping_max_failures` and `connect_timeout_server`, at ProxySQL's defaults, takes a [replica that hangs](#proxysql-on-demand) out of the reads, and how fast. The hang would be MySQL frozen with `kill -STOP`, not a host out of memory.
-- **ProxySQL's connection caps:** a burst through one node above its cap waits and fails at ProxySQL after 10 s, and MySQL never reaches its `max_connections`. The file with the caps was only parsed offline.
