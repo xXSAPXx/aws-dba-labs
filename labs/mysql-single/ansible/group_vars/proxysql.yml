@@ -10,6 +10,18 @@ proxysql_replica_host: "mysql-replica.{{ lab_dns_zone }}"
 # 61 s (monitor_slave_lag_when_null), so it is out at the next check too.
 proxysql_max_replication_lag: 15
 
+# Connections to MySQL, per node, server and hostgroup (mysql_servers.max_connections; ProxySQL's default is 1000).
+# All the nodes together use at most 80% of MySQL's max_connections, so they never reach it: MySQL's "Too many
+# connections" (error 1040) counts as a server failure in ProxySQL, and 5 in one second shun the server.
+# The other 20% stay free for what connects to MySQL directly: replication, PMM, ProxySQL's monitor, Debezium,
+# Liquibase, backups and the DBA.
+# 200 x 80% / 3 nodes = 53 per node and server. The source is in both hostgroups and each row has its own cap, so its
+# 53 are split: 2/3 for writes (35), 1/3 for reads (18).
+proxysql_server_max_connections: "{{ (mysql_max_connections * 0.8 / (groups['proxysql'] | length)) | int }}"
+proxysql_source_writes_max_connections: "{{ (proxysql_server_max_connections | int * 2 / 3) | int }}"
+proxysql_source_reads_max_connections: "{{ proxysql_server_max_connections | int - proxysql_source_writes_max_connections | int }}"
+proxysql_replica_max_connections: "{{ proxysql_server_max_connections }}"
+
 proxysql_monitor_password: "{{ mysql_proxysql_monitoring_password }}"
 
 # The sportsbook's users, with their MySQL passwords (group_vars/mysql.yml): the applications that come through
