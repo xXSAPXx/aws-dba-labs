@@ -1,7 +1,8 @@
 # Managed by Ansible (role: proxysql). Re-running the playbook overwrites manual changes.
 # Production's proxysql.cnf, as it is, with the lab's servers, users and passwords, the lab's replication lag
 # limit ({{ proxysql_max_replication_lag }} s; production: 60), connection caps per server (production: none),
-# and free_connections_pct 10 (production: 5).
+# free_connections_pct 10 (production: 5), query rules 10, 11 and 40 fixed (see the rules), and three settings that
+# take a hung server out of the reads within seconds (connect_timeout_server, monitor_ping_*; see the README).
 # Plain-text passwords, as in production.
 # ProxySQL reads this file on its first start only (no proxysql.db yet). After that the playbook loads a changed file
 # with reload-from-config.sql, without a restart, as the company's Jenkins job does.
@@ -29,12 +30,16 @@ mysql_variables=
     default_schema="information_schema"
     stacksize=1048576
     server_version="8.0.29"
-    connect_timeout_server=10000
+    # A hung server: a connection attempt fails after 2 s and the query tries again; 5 failures in one second shun the
+    # server. Production's 10 s is the whole wait (connect_timeout_server_max), so no attempt ever fails.
+    connect_timeout_server=2000    # production: 10000
     monitor_history=60000
     monitor_connect_interval=200000
     monitor_connect_timeout=2000
-    monitor_ping_interval=200000
-    monitor_ping_max_failures=5
+    # Pings every 8 s; after 3 missed in a row the server is shunned and its connections killed, which ends the queries
+    # stuck on it. Production's 200 s and 5 take about 17 minutes. Both are ProxySQL's defaults.
+    monitor_ping_interval=8000    # production: 200000
+    monitor_ping_max_failures=3    # production: 5
     monitor_ping_timeout=3000
     ping_interval_server_msec=10000
     ping_timeout_server=1000
@@ -120,7 +125,15 @@ mysql_users =
 {% endfor %}
 )
 
-# Production's rules. 15 and 17 name production's services; here the sportsbook's users that do the same:
+# Production's rules, with two fixes and one new rule (production doesn't have them yet):
+#   10: locking reads -> the source. Production catches only FOR UPDATE; FOR SHARE and LOCK IN SHARE MODE went to
+#       the replicas, where the lock protects nothing.
+#   11: NEW - named locks (GET_LOCK and the rest) -> the source. On the replicas, two sessions could hold the "same"
+#       lock on different servers.
+#   40: procedures named get... -> the replicas. Production's ^CALL get* means "ge" + any number of t's, so it sent
+#       every procedure starting with "ge" (generate_..., geo_...) to the replicas, where writes fail (read-only).
+# A rule's regex runs on the query's digest (values replaced by ?), and its letters' case doesn't matter.
+# 15 and 17 name production's services; here the sportsbook's users that do the same:
 #   15: a service reading the member tables     ->  sb_app, players
 #   17: a consumer, everything to the source    ->  sb_feed
 mysql_query_rules =
@@ -129,7 +142,14 @@ mysql_query_rules =
     {
         rule_id=10
         active=1
-        match_digest="^SELECT .* FOR UPDATE"
+        match_digest="^\\(?SELECT .* (FOR UPDATE|FOR SHARE|LOCK IN SHARE MODE)"
+        destination_hostgroup=1
+        apply=1
+    },
+    {
+        rule_id=11
+        active=1
+        match_digest="^\\(?SELECT .*(GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|IS_USED_LOCK)\\s*\\("
         destination_hostgroup=1
         apply=1
     },
@@ -165,7 +185,7 @@ mysql_query_rules =
     {
         rule_id=40
         active=1
-        match_digest="^CALL get*"
+        match_digest="^CALL get"
         destination_hostgroup=2
         apply=1
     }
