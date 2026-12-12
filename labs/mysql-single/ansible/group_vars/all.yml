@@ -35,3 +35,7 @@ sportsbook_scale: 1
 # The dba-ops-scripts repository on this machine, next to this one: replica.yml installs its AWS backup and restore
 # scripts to build the replica (an existing copy in /opt/scripts is kept; only its bucket is set).
 dba_ops_scripts_dir: "{{ playbook_dir }}/../../../../dba-ops-scripts"
+
+# MySQL's max_connections, on the source and the replica (roles/mysql). ProxySQL's connection caps are computed from
+# it (group_vars/proxysql.yml). If you change it, update the numbers in the comments there and in proxysql.cnf.j2.
+mysql_max_connections: 200

@@ -1,6 +1,8 @@
 # Managed by Ansible (role: proxysql). Re-running the playbook overwrites manual changes.
-# Production's proxysql.cnf, as it is, with the lab's servers, users and passwords, and the lab's replication lag
-# limit ({{ proxysql_max_replication_lag }} s; production: 60). Plain-text passwords, as in production.
+# Production's proxysql.cnf, as it is, with the lab's servers, users and passwords, the lab's replication lag
+# limit ({{ proxysql_max_replication_lag }} s; production: 60), connection caps per server (production: none),
+# and free_connections_pct 10 (production: 5).
+# Plain-text passwords, as in production.
 # ProxySQL reads this file on its first start only (no proxysql.db yet). After that the playbook loads a changed file
 # with reload-from-config.sql, without a restart, as the company's Jenkins job does.
 # Kept as production has them: set_query_lock_on_hostgroup=true and eventslog_default_log=true load as 0 (they are
@@ -36,7 +38,7 @@ mysql_variables=
     monitor_ping_timeout=3000
     ping_interval_server_msec=10000
     ping_timeout_server=1000
-    free_connections_pct=5
+    free_connections_pct=10    # idle connections kept per server and hostgroup: 10% of its cap (production: 5%, of 1000)
     connection_max_age_ms=1800000
     commands_stats=true
     sessions_sort=true
@@ -56,6 +58,21 @@ mysql_variables=
 
 # Hostgroup 1 writes: the source. Hostgroup 2 reads: the replica, and the source with a small weight, which takes the
 # reads alone when the replica lags or is gone. Production has two replicas and a third one OFFLINE_HARD.
+#
+# max_connections = the most connections ONE ProxySQL node opens to that MySQL server, for that hostgroup.
+# ProxySQL's default is 1000, far more than MySQL allows. Computed in group_vars/proxysql.yml; the numbers here are for
+# MySQL's max_connections = 200 and 3 ProxySQL nodes:
+#   - 80% of MySQL's 200 = 160 connections for ProxySQL, shared by the 3 nodes = 53 per node, for each MySQL server.
+#   - The other 20% (40) stay free for what connects to MySQL directly: replication, PMM, ProxySQL's monitor,
+#     Debezium, Liquibase, backups and the DBA.
+#   - A node at its cap makes the query wait for a free connection (up to 10 s: mysql-connect_timeout_server_max),
+#     then fails it - instead of MySQL refusing with "Too many connections", which shuns the server.
+#
+#   MySQL server   hostgroup     one node   all 3 nodes
+#   source         1 (writes)       35          105
+#   source         2 (reads)        18           54
+#   source         total            53          159 of MySQL's 200
+#   replica        2 (reads)        53          159 of MySQL's 200
 mysql_servers =
 (
     {
@@ -63,6 +80,9 @@ mysql_servers =
         hostgroup_id=1,
         port=3306,
         weight=1,
+        # This node opens at most 35 connections to the source for WRITES: 2/3 of the source's 53.
+        # All 3 nodes together: at most 105.
+        max_connections={{ proxysql_source_writes_max_connections }},
         comment="Write Group",
         use_ssl=0,
         status="ONLINE"
@@ -72,6 +92,9 @@ mysql_servers =
         hostgroup_id=2,
         port=3306,
         weight=100,
+        # This node opens at most 18 connections to the source for READS: the rest of the source's 53 (53 - 35).
+        # All 3 nodes together: at most 54. With the writes: 105 + 54 = 159 connections on the source.
+        max_connections={{ proxysql_source_reads_max_connections }},
         comment="Read Group",
         use_ssl=0,
         status="ONLINE"
@@ -81,6 +104,9 @@ mysql_servers =
         hostgroup_id=2,
         port=3306,
         weight=1000,
+        # This node opens at most 53 connections to the replica for READS: the replica is only in this hostgroup,
+        # so it gets all of its 53. All 3 nodes together: at most 159.
+        max_connections={{ proxysql_replica_max_connections }},
         comment="Read Group",
         max_replication_lag={{ proxysql_max_replication_lag }},
         status="ONLINE"

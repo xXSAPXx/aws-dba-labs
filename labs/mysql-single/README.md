@@ -264,6 +264,13 @@ A plain `terraform apply` removes the nodes, the load balancer and the DNS zone 
 
   Production has two replicas, and a third one `OFFLINE_HARD`.
 - **`max_replication_lag` 15 s,** where production has 60 s. A stopped replica reports no lag, which counts as 61 s (`monitor_slave_lag_when_null`), so it is out at the next check, within about 10 s.
+- **Connection caps per server (`max_connections` in `mysql_servers`).** Production has none, so each node may open ProxySQL's default of 1000 connections per server and hostgroup.
+  - All three nodes together use at most 80% of MySQL's `max_connections` (200): 53 per node and server.
+  - The source is in both hostgroups, with its own cap in each, so its 53 are split: 35 for writes, 18 for reads.
+  - The other 20% stay free for what connects to MySQL directly: replication, PMM, ProxySQL's monitor, Debezium, Liquibase, backups and the DBA.
+  - **Why:** without the caps, a burst can reach MySQL's limit. MySQL's "Too many connections" (error 1040) counts as a server failure in ProxySQL, and 5 in one second shun the server, the source included. MySQL's per-user limits (errors 1203 and 1226) don't count.
+  - **At its cap,** a node makes the query wait for a free connection, up to `mysql-connect_timeout_server_max` (10 s), then fails it.
+  - The numbers come from `mysql_max_connections` (`group_vars/all.yml`) and the number of nodes (`group_vars/proxysql.yml`).
 - **The users:** the sportsbook's, with their MySQL passwords, in plain text as in production.
 - **The two user rules:**
   - rule 15 (a service reading the member tables, to the source) becomes `sb_app` reading `players`;
@@ -275,12 +282,13 @@ SELECT * FROM runtime_global_variables WHERE variable_name IN ('mysql-set_query_
 ```
 
 **Idle connections to MySQL are capped and recycled.** Production added this on 2 December 2026, because idle connections from ProxySQL piled up on the servers. ProxySQL pings its idle connections every 10 s (`ping_interval_server_msec`), so MySQL's `wait_timeout` never closes them.
-- **`free_connections_pct=5`:** each node keeps at most 5% of a server's `max_connections` idle, per hostgroup. The file sets no `max_connections`, so that is 5% of ProxySQL's default 1000: 50 idle connections per server and hostgroup, where the default 10% allowed 100. The source is in both hostgroups, so it gets up to 100 from each node.
+- **`free_connections_pct`** (production 5, the lab 10): each node keeps at most that percentage of a server's `max_connections` idle, per hostgroup. Production's file sets no `max_connections`, so there it is 5% of ProxySQL's default 1000: 50 idle connections per server and hostgroup, where the default 10% allowed 100, and up to 100 to the source, which is in both hostgroups. The lab has caps (above), so it keeps 10% of them instead: 1 to 5 idle connections per server and hostgroup (10% of 18 to 53). At 5% that would be only 1 or 2.
 - **`connection_max_age_ms=1800000`:** a pooled connection older than 30 minutes is closed while no session is using it. In 3.0.2, a connection in regular use is not closed: when it passes the age, ProxySQL resets it, and the reset restarts its age ([#6169](https://github.com/sysown/proxysql/issues/6169), fixed in 3.0.12). So it closes the idle ones, which is what it is here for.
 
 To see the settings and the pool on a node:
 ```sql
 SELECT * FROM runtime_global_variables WHERE variable_name IN ('mysql-free_connections_pct', 'mysql-connection_max_age_ms');
+SELECT hostgroup_id, hostname, max_connections FROM runtime_mysql_servers;
 SELECT hostgroup, srv_host, status, ConnUsed, ConnFree FROM stats_mysql_connection_pool;
 ```
 
@@ -520,3 +528,4 @@ The deploy of 6 December 2026, with the replica and ProxySQL (Percona Server 8.4
 Not tested yet:
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
 - **ProxySQL's defaults against a hung replica:** which of `monitor_ping_interval`, `monitor_ping_max_failures` and `connect_timeout_server`, at ProxySQL's defaults, takes a [replica that hangs](#proxysql-on-demand) out of the reads, and how fast. The hang would be MySQL frozen with `kill -STOP`, not a host out of memory.
+- **ProxySQL's connection caps:** a burst through one node above its cap waits and fails at ProxySQL after 10 s, and MySQL never reaches its `max_connections`. The file with the caps was only parsed offline.
