@@ -287,6 +287,8 @@ A plain `terraform apply` removes the nodes, the load balancer and the DNS zone 
   SELECT hostgroup, hostname, errno, count_star, last_error FROM stats_mysql_errors WHERE errno = 1290;
   ```
 - **A hung server out of the reads within seconds:** `connect_timeout_server` 2 s, `monitor_ping_interval` 8 s and `monitor_ping_max_failures` 3, where production has 10 s, 200 s and 5 (see the replica that hangs, below).
+- **`threads` 2,** one per vCPU of the t3.small. ProxySQL reads it only when it starts, so on a running node a change waits for a restart.
+- **`server_version` 8.4.0,** the version ProxySQL tells clients when they connect, since the MySQL servers run 8.4. Some drivers choose features by it.
 
 **Two of the file's settings are off, here as in production.** `set_query_lock_on_hostgroup=true` and `eventslog_default_log=true` are numbers in ProxySQL, not true/false settings, and it reads `true` as 0. So the session lock is off (its default is on), and nothing goes to the query log. The lab keeps production's file as it is until that is decided; `=1` turns them on. The file's other `true` settings are true/false settings and work. To see them on a node:
 ```sql
@@ -579,3 +581,4 @@ The deploy of 12 December 2026, with the replica and ProxySQL (Terraform 206 s, 
 
 Not tested yet:
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.
+- **ProxySQL's `threads` 2 and `server_version` 8.4.0:** all the sportsbook's users still log in through ProxySQL, and 2 threads carry its kick-off surges. The file was only parsed offline.
