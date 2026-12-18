@@ -83,6 +83,10 @@ The reconciliation checks that the wallets hold exactly what the ledger adds up 
 
 Settlement, bonus awards and the report are marked on the Grafana dashboards when they do something; kick-offs too.
 
+## The back office
+
+Support staff (`sb_support`) and finance (`sb_reporting`) run a few lookups and reports at a low rate, one connection each. They are slow on purpose: six [exercises in query tuning](../../schema/sportsbook/README.md#the-back-office-six-slow-queries). They are off until you start them: `sportsbook load back-office on`, and `off` stops them. `sportsbook load pause` doesn't stop them, and a restart of the service goes back to `sportsbook_back_office`.
+
 ## Commands
 
 On the PMM server:
@@ -94,6 +98,7 @@ sportsbook load pause                               # stop the players (the feed
 sportsbook load resume
 sportsbook load kickoff 10                          # kick off 10 matches now
 sportsbook load settlement-mode batched             # settle in batches of 500 (single_transaction: one per match)
+sportsbook load back-office on                      # start the back office's slow queries (off: stop them)
 sportsbook load run regulatory_report               # run a job or report now
 journalctl -u sportsbook-workload -f
 sportsbook outages                                  # the outages the probe measured
@@ -110,6 +115,7 @@ The role's defaults (`ansible/roles/sportsbook/defaults/main.yml`), overridable 
 |---|---|---|
 | `sportsbook_rate` | `80` | Base requests per second |
 | `sportsbook_workers` | `32` | Connections as `sb_app` |
+| `sportsbook_back_office` | `false` | The [back office](#the-back-office)'s slow queries |
 | `sportsbook_session` | see the file | `SET SESSION` per part of the application: `innodb_lock_wait_timeout`, `max_execution_time` |
 | `sportsbook_mix`, `sportsbook_surge_mix` | the shares above | Request weights, normal and in a surge |
 | `sportsbook_wave` | `{period: 3600, amplitude: 0.4}` | The traffic cycle |
@@ -180,6 +186,8 @@ The workload serves its metrics on port 9312 (`/metrics`), the probe on 9313. Th
 | `sportsbook_tx_queue_depth` | Requests waiting for a free worker |
 | `sportsbook_load_base_rate`, `sportsbook_load_target_rate` | Base and current target rate |
 | `sportsbook_load_surge`, `sportsbook_load_paused` | 1 during a kick-off surge, 1 while paused |
+| `sportsbook_load_back_office` | 1 while the back office is on |
+| `sportsbook_back_office_queries_total{role, result}` | Its queries, `result` = ok / error |
 | `sportsbook_events{status}` | Matches scheduled, live, and finished but not settled yet |
 | `sportsbook_feed_actions_total{action}` | Kick-offs, odds moves, goals, reopened markets, full times, new fixtures |
 | `sportsbook_feed_errors_total{kind}` | Odds feed failures |

@@ -88,7 +88,7 @@ Next to PMM on `pmm-server`, in Docker (one Compose project in `/opt/prometheus-
 
 ## The shop database
 
-The lab's application database: an online shop with 28 tables, about 40 foreign keys, hot rows and big tables, about 1.6 GB of generated data, and five documented production flaws to fix as exercises. It's built and changed only through Liquibase migrations: see [schema/shop](../../schema/shop/README.md).
+The lab's application database: an online shop with 28 tables, about 40 foreign keys, hot rows and big tables, about 1.6 GB of generated data, and [exercises](../../schema/shop/README.md#exercises-the-built-in-flaws): six production flaws and six slow queries to find and fix. It's built and changed only through Liquibase migrations: see [schema/shop](../../schema/shop/README.md).
 
 To change the schema, add a migration file to `schema/shop/changes/` and apply only the migrations (seconds, everything else keeps running):
 
@@ -116,6 +116,7 @@ labapp load status              # rates, mode, queued requests, running jobs
 labapp load rate 60             # more traffic
 labapp load flash-sale 300      # a 5-minute flash sale, now
 labapp load checkout-in-db 100  # every checkout through the database function shop.place_order()
+labapp load back-office on      # start the slow queries of the tuning exercises (off: stop them)
 labapp load run stock_recount   # a batch job, now
 labapp load pause               # quiet, e.g. to look at one query in isolation
 labapp load resume

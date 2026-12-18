@@ -102,7 +102,7 @@ ansible/roles/        Shared Ansible roles, used by every lab (how it works: ans
   liquibase/          Applies a database's SQL migrations from the repo
   labapp/             The simulated application: availability probe, shop workload, PMM dashboard
 schema/shop/          The shop database (PostgreSQL): Liquibase migrations, data generation, exercises
-schema/sportsbook/    The sportsbook database (MySQL): Liquibase migrations, data generation
+schema/sportsbook/    The sportsbook database (MySQL): Liquibase migrations, data generation, exercises
 tools/labapp/         The shop's simulated application (Python)
 tools/sportsbook/     The sportsbook's simulated application (Python)
 labs/<lab>/

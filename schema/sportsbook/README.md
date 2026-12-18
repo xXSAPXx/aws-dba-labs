@@ -54,10 +54,38 @@ The first deploy generates it (Liquibase context `data`); `sportsbook_scale` (de
 | Players, wallets, limits | 100,000 (`player1` … `player100000`) |
 | Settled matches (last 30 days) | 4,000, plus 1,000 scheduled over the next 7 days |
 | Markets / selections | 3 / 7 per match |
-| Bets | 1,000,000: 70% singles, the rest accumulators of 2-4 legs; settled as their matches ended |
+| Bets | 1,000,000: 70% singles, the rest accumulators of 2-4 legs; settled as their matches ended. A fifth of them are one player's, a bot (the last generated player) |
 | Ledger rows | about 1.5 million: a deposit per player, every stake and win, and withdrawals |
 
 About 1 GB: the ledger (360 MB), the bets (310 MB) and their legs (240 MB) are most of it. The ids follow from each other, so every step finds the rows of the previous one by arithmetic: match `e` has markets `(e - 1) * 3 + 1 .. 3` and selections `(e - 1) * 7 + 1 .. 7`. A helper table of the numbers 1 to 1,000,000 (`seq`) generates the rows, since MySQL has no `generate_series`; it is dropped at the end.
+
+## Exercises: the built-in flaws
+
+The schema is mostly clean, with one typical production problem built in on purpose, and six slow queries in the [back office](#the-back-office-six-slow-queries). Find them with PMM, then fix them while the workload runs, without downtime on the dashboard. They are the counterparts of exercise 6 and the back office of the [shop database](../shop/README.md#exercises-the-built-in-flaws) (PostgreSQL).
+
+1. **A frequent query without a fitting index.** One of the application's queries reads a whole table every time it runs. Find it in PMM **Query Analytics** while the workload runs (sort by load, compare rows examined with rows sent). Goal: an index built without blocking writes, and the query's time dropping in Query Analytics.
+
+The shop's exercise 2, a foreign key without an index, has no counterpart here: InnoDB creates an index for every foreign key that has none.
+
+### The back office: six slow queries
+
+These are off after a deploy. Start them on the PMM server when you want to practise: `sportsbook load back-office on` (`off` stops them, and so does a restart of the workload).
+
+Next to the players' traffic, support staff (`sb_support`) look things up and finance (`sb_reporting`) runs reports, at a low rate. Six of their queries are slow, each for a different reason:
+
+- An `ORDER BY ... LIMIT` that uses the wrong index.
+- An index with its columns in the wrong order for the query.
+- A search for a part of a text.
+- A report that doesn't fit in memory.
+- Skewed data: one player, a bot, places a fifth of the generated bets.
+- Columns that depend on each other.
+
+Find them in PMM **Query Analytics**, work out with `EXPLAIN ANALYZE` which query has which problem, and fix them one at a time, so you see what each fix does.
+
+- **An index** goes into a [migration](#a-new-migration).
+- **A setting:** MySQL has none per user, so the application sets them when it connects: `sportsbook_session` in `ansible/roles/sportsbook/defaults/main.yml`.
+- **With ProxySQL,** these queries run on the replica: look for them there.
+- **Spoilers:** the queries are in `tools/sportsbook/backoffice.py`, and the data prepared for them in `changes/1004b-data-back-office.sql`.
 
 ## A new migration
 

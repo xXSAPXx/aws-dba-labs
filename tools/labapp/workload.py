@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from psycopg.types.json import Jsonb
 
+from backoffice import BackOffice
 from common import LOG, Annotations, connect, short_error
 from scenarios import SCENARIOS, Scenarios
 
@@ -84,6 +85,8 @@ class Metrics:
         self.job_active = Gauge("labapp_job_active", "1 while a long-running report or batch job runs", ["job_name"])
         self.job_runs = Counter("labapp_job_runs", "Report and batch job runs by result", ["job_name", "result"])
         self.job_duration = Gauge("labapp_job_last_duration_seconds", "Duration of the last run", ["job_name"])
+        self.back_office = Gauge("labapp_load_back_office", "1 while the back office (support and finance queries) is on")
+        self.back_office_queries = Counter("labapp_back_office_queries", "Back office queries by role and result", ["role", "result"])
         self.scenario_active = Gauge("labapp_scenario_active", "1 while a scenario (labapp scenario run) runs", ["scenario"])
 
 
@@ -562,11 +565,12 @@ class Jobs:
 
 
 class Load:
-    def __init__(self, cfg, shop, metrics, jobs, annotations, stop):
+    def __init__(self, cfg, shop, metrics, jobs, back_office, annotations, stop):
         self.cfg = cfg
         self.shop = shop
         self.metrics = metrics
         self.jobs = jobs
+        self.back_office = back_office
         self.annotations = annotations
         self.stop = stop
         self.timeout = float(cfg.get("timeout", 2.0))
@@ -684,6 +688,7 @@ class Load:
             self.metrics.flash_sale.set(1 if self.flash_active() else 0)
             self.metrics.paused.set(1 if self.paused else 0)
             self.metrics.checkout_in_database.set(self.checkout_in_database)
+            self.metrics.back_office.set(1 if self.back_office.enabled else 0)
             self.stop.wait(1)
 
     def status(self):
@@ -693,6 +698,7 @@ class Load:
             "paused": self.paused,
             "flash_sale_seconds_left": max(0, round(self.flash_until - time.time())),
             "checkout_in_database_percent": self.checkout_in_database,
+            "back_office": "on" if self.back_office.enabled else "off",
             "queued_requests": self.requests.qsize(),
             "running_jobs": sorted(self.jobs.active),
             "jobs": sorted(self.jobs.run_fn),
@@ -747,11 +753,15 @@ def control_server(load, scenarios, port):
             elif action == "checkout-in-db" and value:
                 load.checkout_in_database = min(100.0, max(0.0, float(value)))
                 LOG.info("checkouts in the database (shop.place_order): %.0f%%", load.checkout_in_database)
+            elif action == "back-office" and value in ("on", "off"):
+                load.back_office.enabled = value == "on"
+                LOG.info("back office: %s", value)
             elif action == "run" and value in load.jobs.run_fn:
                 if not load.jobs.start(value):
                     return self._reply(409, {"error": f"{value} is already running"})
             else:
-                return self._reply(400, {"error": "use: rate N | pause | resume | flash-sale [SECONDS] | checkout-in-db PERCENT | run JOB",
+                return self._reply(400, {"error": "use: rate N | pause | resume | flash-sale [SECONDS] | checkout-in-db PERCENT | "
+                                                  "back-office on|off | run JOB",
                                          "jobs": sorted(load.jobs.run_fn)})
             self._reply(200, {**load.status(), "running_scenarios": [s["scenario"] for s in scenarios.status()]})
 
@@ -787,7 +797,8 @@ def run(cfg, stop):
     shop.hot_products = int(cfg.get("flash_sale", {}).get("hot_products", 20))
 
     jobs = Jobs(cfg, shop, metrics, annotations, stop)
-    load = Load(cfg, shop, metrics, jobs, annotations, stop)
+    back_office = BackOffice(cfg, shop, metrics, stop)
+    load = Load(cfg, shop, metrics, jobs, back_office, annotations, stop)
     scenarios = Scenarios(cfg, shop, jobs, metrics, annotations, stop)
     control_server(load, scenarios, int(cfg.get("control_port", 9301)))
     workers = int(cfg.get("workers", 24))
@@ -795,6 +806,7 @@ def run(cfg, stop):
         threading.Thread(target=load.worker, name=f"worker-{i}", daemon=True).start()
     threading.Thread(target=load.arrivals, name="arrivals", daemon=True).start()
     threading.Thread(target=load.scheduler, name="scheduler", daemon=True).start()
+    back_office.start()
     LOG.info(
         "shop workload: %.0f requests/s base, %d workers, %d products, %d customers",
         load.base_rate, workers, shop.product_n, shop.customer_n,
