@@ -25,6 +25,7 @@ import uuid
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from backoffice import BackOffice
 from common import LOG, Annotations, classify, connect, short_error, transaction
 
 # Response time buckets (seconds): 5 ms .. 30 s.
@@ -88,6 +89,8 @@ class Metrics:
         self.target_rate = Gauge("sportsbook_load_target_rate", "Current target rate: base x wave x kick-off surge")
         self.surge = Gauge("sportsbook_load_surge", "1 while players pile in after a kick-off")
         self.paused = Gauge("sportsbook_load_paused", "1 while the player traffic is paused")
+        self.back_office = Gauge("sportsbook_load_back_office", "1 while the back office (support and finance queries) is on")
+        self.back_office_queries = Counter("sportsbook_back_office_queries", "Back office queries by role and result", ["role", "result"])
         self.events = Gauge("sportsbook_events", "Matches by status: scheduled, live, finished (not settled yet)", ["status"])
         self.feed = Counter("sportsbook_feed_actions", "What the odds feed did", ["action"])
         self.feed_errors = Counter("sportsbook_feed_errors", "Odds feed failures by kind", ["kind"])
@@ -351,9 +354,10 @@ def tx_cashout(conn, book, surge, metrics):
 
 def tx_deposit(conn, book, surge, metrics):
     """Two steps, like a real payment: the request (a pending payment), then the provider's callback moments
-    later: approved (the wallet is credited) or declined."""
+    later: approved (the wallet is credited) or declined. The callback only carries the provider's reference."""
     player = book.player(skew=2.0)
     amount = money(random.choice(DEPOSITS))
+    provider_ref = f"PSP-{uuid.uuid4().hex[:16]}"
     with transaction(conn) as cur:
         cur.execute("SELECT daily_deposit_limit FROM player_limits WHERE player_id = %s", (player,))
         row = cur.fetchone()
@@ -365,18 +369,18 @@ def tx_deposit(conn, book, surge, metrics):
             if cur.fetchone()[0] + amount > row[0]:
                 raise Outcome("limit_reached")
         cur.execute(
-            "INSERT INTO payments (player_id, kind, method, amount, status) VALUES (%s, 'deposit', %s, %s, 'pending')",
-            (player, random.choice(METHODS), amount))
-        payment_id = cur.lastrowid
-    provider_ref = f"PSP-{uuid.uuid4().hex[:16]}"
+            """INSERT INTO payments (player_id, kind, method, amount, status, provider_ref)
+               VALUES (%s, 'deposit', %s, %s, 'pending', %s)""", (player, random.choice(METHODS), amount, provider_ref))
     with transaction(conn) as cur:
+        cur.execute("SELECT id, player_id, amount FROM payments WHERE provider_ref = %s", (provider_ref,))
+        payment_id, player, amount = cur.fetchone()
         if random.random() < 0.05:
-            cur.execute("UPDATE payments SET status = 'declined', provider_ref = %s WHERE id = %s", (provider_ref, payment_id))
+            cur.execute("UPDATE payments SET status = 'declined' WHERE id = %s", (payment_id,))
             return "declined"
         cur.execute("SELECT balance FROM wallets WHERE player_id = %s FOR UPDATE", (player,))
         balance = cur.fetchone()[0]
         cur.execute("UPDATE wallets SET balance = balance + %s WHERE player_id = %s", (amount, player))
-        cur.execute("UPDATE payments SET status = 'approved', provider_ref = %s WHERE id = %s", (provider_ref, payment_id))
+        cur.execute("UPDATE payments SET status = 'approved' WHERE id = %s", (payment_id,))
         cur.execute(LEDGER_SQL, (player, "deposit", "cash", amount, balance + amount, "payment", payment_id, str(uuid.uuid4())))
     metrics.money.labels("deposit").inc(float(amount))
     return None
@@ -999,11 +1003,12 @@ class Jobs:
 
 
 class Load:
-    def __init__(self, cfg, book, metrics, jobs, annotations, stop):
+    def __init__(self, cfg, book, metrics, jobs, back_office, annotations, stop):
         self.cfg = cfg
         self.book = book
         self.metrics = metrics
         self.jobs = jobs
+        self.back_office = back_office
         self.annotations = annotations
         self.stop = stop
         self.timeout = float(cfg.get("timeout", 5.0))
@@ -1139,6 +1144,7 @@ class Load:
             self.metrics.base_rate.set(self.base_rate)
             self.metrics.surge.set(1 if self.surge_active() else 0)
             self.metrics.paused.set(1 if self.paused else 0)
+            self.metrics.back_office.set(1 if self.back_office.enabled else 0)
             self.stop.wait(1)
 
     def status(self):
@@ -1150,6 +1156,7 @@ class Load:
             "queued_requests": self.requests.qsize(),
             "live_matches": len(self.book.live),
             "settlement_mode": self.cfg["jobs"].get("settlement", {}).get("mode", "single_transaction"),
+            "back_office": "on" if self.back_office.enabled else "off",
             "running_jobs": sorted(self.jobs.active),
             "jobs": sorted(self.jobs.run_fn),
         }
@@ -1190,12 +1197,16 @@ def control_server(load, feed, port):
             elif action == "settlement-mode" and value in ("single_transaction", "batched"):
                 load.cfg["jobs"].setdefault("settlement", {})["mode"] = value
                 LOG.info("settlement mode: %s", value)
+            elif action == "back-office" and value in ("on", "off"):
+                load.back_office.enabled = value == "on"
+                LOG.info("back office: %s", value)
             elif action == "run" and value in load.jobs.run_fn:
                 if not load.jobs.start(value):
                     return self._reply(409, {"error": f"{value} is already running"})
             else:
                 return self._reply(400, {
-                    "error": "use: rate N | pause | resume | kickoff [MATCHES] | settlement-mode single_transaction|batched | run JOB",
+                    "error": "use: rate N | pause | resume | kickoff [MATCHES] | settlement-mode single_transaction|batched | "
+                             "back-office on|off | run JOB",
                     "jobs": sorted(load.jobs.run_fn)})
             self._reply(200, load.status())
 
@@ -1231,7 +1242,8 @@ def run(cfg, stop):
         return
 
     jobs = Jobs(cfg, metrics, annotations, stop)
-    load = Load(cfg, book, metrics, jobs, annotations, stop)
+    back_office = BackOffice(cfg, book, metrics, stop)
+    load = Load(cfg, book, metrics, jobs, back_office, annotations, stop)
     feed = Feed(cfg, book, metrics, load, annotations, stop)
     control_server(load, feed, int(cfg.get("control_port", 9311)))
     workers = int(cfg.get("workers", 32))
@@ -1240,6 +1252,7 @@ def run(cfg, stop):
     for name, target in (("arrivals", load.arrivals), ("scheduler", load.scheduler),
                          ("cache", load.refresher), ("feed", feed.run)):
         threading.Thread(target=target, name=name, daemon=True).start()
+    back_office.start()
     LOG.info("sportsbook workload: %.0f requests/s base, %d workers, %d players, %d upcoming and %d live matches",
              load.base_rate, workers, book.players_n, len(book.upcoming), len(book.live))
     while not stop.is_set():

@@ -4,7 +4,7 @@
 sportsbook_dir: /opt/sportsbook
 sportsbook_user: sportsbook
 sportsbook_source_dir: "{{ role_path }}/../../../tools/sportsbook"
-sportsbook_files: [sportsbook.py, common.py, workload.py, probe.py, cdc.py]
+sportsbook_files: [sportsbook.py, common.py, workload.py, backoffice.py, probe.py, cdc.py]
 sportsbook_python_packages:
   # [rsa]: MySQL 8's default login (caching_sha2_password) over a connection without TLS needs the server's RSA key.
   - PyMySQL[rsa]>=1.1
@@ -12,12 +12,15 @@ sportsbook_python_packages:
 
 sportsbook_rate: 80 # base requests per second (live: sportsbook load rate N)
 sportsbook_workers: 32 # connections as sb_app
+# The back office: support and finance queries at a low rate, slow on purpose (exercises in schema/sportsbook/README.md).
+# Off after a deploy. Live: sportsbook load back-office on | off.
+sportsbook_back_office: false
 sportsbook_timeout: 5 # seconds to connect
 sportsbook_metrics_port: 9312 # Prometheus (in its container) scrapes it over the host's private IP
 sportsbook_control_port: 9311 # 127.0.0.1 only, used by `sportsbook load`
 
-# One connection per part of the application, set by the lab (group_vars): app, feed, batch, reporting, and cdc for
-# the change data capture connector. Example:
+# One connection per part of the application, set by the lab (group_vars): app, feed, batch, reporting, support for the
+# back office, and cdc for the change data capture connector. Example:
 #   app: { host: mysql-source, user: sb_app, password: "...", database: sportsbook }
 sportsbook_db: {}
 

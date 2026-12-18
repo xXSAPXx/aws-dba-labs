@@ -181,6 +181,8 @@ journalctl -u sportsbook-workload -f
 sportsbook outages                      # every outage the probe measured, to the 0.25 s
 ```
 
+**Exercises are built in:** a query without a fitting index, and six slow queries of the back office, which you start with `sportsbook load back-office on` (`off` stops them). Find them in Query Analytics and fix them ([the database's exercises](../../schema/sportsbook/README.md#exercises-the-built-in-flaws)).
+
 Every bet, win, deposit and withdrawal is in the ledger, and the wallets always add up to it. The same check after a restore shows whether the restored copy is consistent ([the database](../../schema/sportsbook/README.md)).
 
 **sysbench on demand:** `ansible-playbook sysbench.yml` adds a synthetic `oltp_read_write` load in its own `sbtest` database (8 tables of 1,000,000 rows, 50 transactions a second), for example to compare throughput before and after a configuration change. `sudo systemctl stop sysbench-workload` on `mysql-pmm` stops it.

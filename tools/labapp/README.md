@@ -89,6 +89,10 @@ When the data is too small for a report to take its target time, the query is pa
 
 `stock_recount` runs the bad way by default (`mode: single_transaction`). `mode: batched` recounts in small transactions of 1,000 products, holding each lock only briefly.
 
+### The back office
+
+Support staff (`shop_support`) and finance (`shop_reporting`) run a few lookups and reports at a low rate, one connection each. They are slow on purpose: six [exercises in query tuning](../../schema/shop/README.md#the-back-office-six-slow-queries). They are off until you start them: `labapp load back-office on`, and `off` stops them. `labapp load pause` doesn't stop them, and a restart of the service goes back to `labapp_workload_back_office`.
+
 ### Schedule
 
 The cycles fit a 1–2 hour lab. Minutes after the service starts (it starts at the end of the playbook; a restart starts the schedule again):
@@ -184,6 +188,7 @@ labapp load pause               # stop sending requests (reports and batch jobs 
 labapp load resume
 labapp load flash-sale 300      # a 5-minute flash sale, now
 labapp load checkout-in-db 100  # every checkout through shop.place_order() in the database (0: none)
+labapp load back-office on      # start the back office's slow queries (off: stop them)
 labapp load run stock_recount   # run a report or batch job now
 labapp scenario list            # incidents on demand, see above
 journalctl -u labapp-workload -f
@@ -224,6 +229,7 @@ The role's defaults (`ansible/roles/labapp/defaults/main.yml`), overridable in t
 | `labapp_workload_rate` | `100` | Base requests per second |
 | `labapp_workload_checkout_in_database` | `50` | Percent of checkouts done by `shop.place_order()` in the database (`checkout_db`) |
 | `labapp_workload_workers` | `24` | Connections as `shop_app` |
+| `labapp_workload_back_office` | `false` | The [back office](#the-back-office)'s slow queries |
 | `labapp_workload_mix` | the shares above | Transaction weights, e.g. `{product_page: 50, checkout: 20, ...}` |
 | `labapp_workload_wave` | `{period: 3600, amplitude: 0.4}` | The traffic cycle |
 | `labapp_workload_flash_sale` | every 30 min, first at 20, 3 min, 3× | |
@@ -248,6 +254,8 @@ The probe serves port 9300 and the workload port 9302 (`/metrics`), collected by
 | `labapp_tx_queue_depth` | Requests waiting for a free worker |
 | `labapp_load_base_rate`, `labapp_load_target_rate` | Base and current target rate, requests per second |
 | `labapp_load_flash_sale`, `labapp_load_paused` | 1 during a flash sale, 1 while paused |
+| `labapp_load_back_office` | 1 while the back office is on |
+| `labapp_back_office_queries_total{role, result}` | Its queries, `result` = ok / error |
 | `labapp_job_active{job_name}` | 1 while a report or batch job runs |
 | `labapp_scenario_active{scenario}` | 1 while a scenario runs |
 | `labapp_job_runs_total{job_name, result}` | Job runs, `result` = ok / error |

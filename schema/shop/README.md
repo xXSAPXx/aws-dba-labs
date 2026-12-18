@@ -100,7 +100,7 @@ Part of the shop's logic runs in the database (migrations `2001` to `2004`). The
 
 ## Exercises: the built-in flaws
 
-The schema is mostly clean, with six typical production problems built in on purpose. Find them with PMM, pg_activity and the catalog, then fix them with migrations while the workload runs, without downtime on the dashboard.
+The schema is mostly clean, with six typical production problems built in on purpose, and six slow queries in the [back office](#the-back-office-six-slow-queries). Find them with PMM, pg_activity and the catalog, then fix them with migrations while the workload runs, without downtime on the dashboard.
 
 1. **An integer primary key close to its limit.** `customers.id` is an `integer` (max 2,147,483,647) and its identity starts at 2,140,000,000, so about 7 million new customers are left. Six tables reference it with `integer` columns.
    ```sql
@@ -129,5 +129,24 @@ The schema is mostly clean, with six typical production problems built in on pur
 5. **A table without a primary key.** `shipment_events` has none. Logical replication (for example an upgrade to PostgreSQL 18 with almost no downtime) can't replicate updates and deletes of such a table. Goal: a primary key, or a replica identity, before you need it.
 
 6. **A frequent query without a fitting index.** One of the application's queries reads a whole table every time it runs. Find it in PMM **Query Analytics** while the workload runs (sort by load, compare rows examined with rows sent). Goal: an index built without blocking writes, and the query's time dropping in Query Analytics.
+
+### The back office: six slow queries
+
+These are off after a deploy. Start them on the PMM server when you want to practise: `labapp load back-office on` (`off` stops them, and so does a restart of the workload).
+
+Next to the shop's traffic, support staff (`shop_support`) look things up and finance (`shop_reporting`) runs reports, at a low rate. Six of their queries are slow, each for a different reason:
+
+- An `ORDER BY ... LIMIT` that uses the wrong index.
+- An index with its columns in the wrong order for the query.
+- A search for a part of a text.
+- A sort that doesn't fit in memory.
+- Skewed data: one customer, a reseller's bot, places a sixth of all orders.
+- Columns that depend on each other.
+
+Find them in PMM **Query Analytics**, work out with `EXPLAIN (ANALYZE, BUFFERS)` which query has which problem, and fix them one at a time, so you see what each fix does.
+
+- **A change in the database** goes into a [migration](#migrations-the-workflow).
+- **A role's setting** (`ALTER ROLE ... SET`) applies to new connections: the back office opens new ones every 5 minutes. The playbook manages the roles' settings, so make a change permanent in `labs/postgresql-single/ansible/group_vars/postgresql.yml`.
+- **Spoilers:** the queries are in `tools/labapp/backoffice.py`, and the data prepared for them in `changes/1006-data-back-office.sql`.
 
 **Also on the calendar:** `audit_log` has partitions for the next 3 months and no default partition. When the last one runs out, every insert fails, so creating future partitions is a recurring job.

@@ -3,7 +3,8 @@
 
 Commands:
   sportsbook workload --config FILE   Run the traffic (the sportsbook-workload service), see workload.py.
-  sportsbook load status | rate N | pause | resume | kickoff [MATCHES] | settlement-mode MODE | run JOB
+  sportsbook load status | rate N | pause | resume | kickoff [MATCHES] | settlement-mode MODE |
+                  back-office on|off | run JOB
                                       Control the running workload.
   sportsbook probe --config FILE      Run the availability probe (the sportsbook-probe service), see probe.py.
   sportsbook outages [--log FILE] [--last N]
@@ -25,7 +26,8 @@ Workload config (JSON):
     "rate": 80, "workers": 32, "timeout": 5,
     "metrics_address": "0.0.0.0", "metrics_port": 9312, "control_port": 9311,
     "db": {"app": {"host": "mysql-source", "user": "sb_app", "password": "...", "database": "sportsbook"},
-           "feed": {...}, "batch": {...}, "reporting": {...}},
+           "feed": {...}, "batch": {...}, "reporting": {...}, "support": {...}},
+    "back_office": false,
     "session": {"app": {"innodb_lock_wait_timeout": 3, "max_execution_time": 5000}, ...},
     "mix": {}, "surge_mix": {}, "wave": {"period": 3600, "amplitude": 0.4}, "surge": {"multiplier": 3, "duration": 120},
     "feed": {"kickoff_every": 600, "kickoff_first": 60, "kickoff_matches": 6, "match_seconds": 900, ...},
@@ -92,7 +94,7 @@ def cmd_outages(args):
 
 def cmd_load(args):
     """Talk to the running workload's control endpoint (local only)."""
-    if args.action in ("rate", "settlement-mode", "run") and not args.value:
+    if args.action in ("rate", "settlement-mode", "back-office", "run") and not args.value:
         sys.exit(f"sportsbook load {args.action} needs a value")
     path = "/" + args.action + (f"/{args.value}" if args.value else "")
     method = "GET" if args.action == "status" else "POST"
@@ -115,9 +117,9 @@ def main():
     work.set_defaults(func=cmd_workload)
 
     load = sub.add_parser("load", help="control the running workload")
-    load.add_argument("action", choices=["status", "rate", "pause", "resume", "kickoff", "settlement-mode", "run"])
+    load.add_argument("action", choices=["status", "rate", "pause", "resume", "kickoff", "settlement-mode", "back-office", "run"])
     load.add_argument("value", nargs="?", help="rate: requests per second; kickoff: matches to kick off now; "
-                      "settlement-mode: single_transaction or batched; run: job name")
+                      "settlement-mode: single_transaction or batched; back-office: on or off; run: job name")
     load.add_argument("--url", default=DEFAULT_CONTROL_URL, help=f"control endpoint (default: {DEFAULT_CONTROL_URL})")
     load.set_defaults(func=cmd_load)
 
