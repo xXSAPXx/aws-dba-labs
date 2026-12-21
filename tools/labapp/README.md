@@ -135,6 +135,7 @@ labapp scenario run migration-behind-report --seconds 120
 labapp scenario run revoked-privilege
 labapp scenario run abandoned-slot
 labapp scenario run dropped-table --confirm orders
+labapp scenario run similar-products
 labapp scenario status                        # what is running, and when it ends by itself
 labapp scenario stop                          # end them now (or: stop NAME)
 ```
@@ -146,6 +147,7 @@ labapp scenario stop                          # end them now (or: stop NAME)
 | `revoked-privilege` | `shop_migrator`, from `psql` | A security cleanup runs `REVOKE SELECT ON shop.orders FROM shop_app`. Every statement of the application that reads `orders` fails with `permission denied for table orders`, also an `UPDATE ... WHERE`: checkouts, payments, shipping, order history | Nothing. The owner of a table may revoke any privilege on it | Nothing |
 | `abandoned-slot` | `debezium`, from `Debezium Streaming` | The change data capture connector creates its logical replication slot `debezium` and then stops, as if Kafka were down. Nothing reads the slot, so PostgreSQL keeps all WAL written from then on: about 0.7 GB per hour at the normal load. Nothing fails | Nothing. The lab's `max_slot_wal_keep_size` (5 GB) gives the slot up only after about 7 hours at the normal load | Nothing |
 | `dropped-table` | `shop_migrator`, from `psql` | `DROP TABLE shop.orders CASCADE`, at a random moment within 4 minutes: a cleanup script meant for staging, run against production. The seven foreign keys other tables have to `orders` go with it. Checkouts, payments, shipping, order history and the reports fail | Nothing. Whoever acts as a table's owner may drop it; the only protection is a backup | **The table stays dropped** |
+| `similar-products` | `shop_migrator`, from `liquibase`, for the table; `shop_app`, from `labapp-similar-products`, for the lookups | Not a mistake but a launch: a "similar products" box on every product page, backed by vector search. Each page asks for the 10 closest products, and a third of the pages for the 10 closest that cost less. 6 lookups a second | Nothing. `shop_app`'s `statement_timeout` of 5 s applies to every lookup | The table `shop.product_embeddings`, with whatever you built on it |
 
 - **Each scenario says which protection it switches off and what it leaves behind.** The first is the staged mistake, not the lab's normal setup. Both are shown by `list` and `run`, logged, and written into the dashboard annotation.
 - **The first four end by themselves and keep no change.** `forgotten-transaction` rolls back after 10 minutes, `migration-behind-report` withdraws its `ALTER` after 5, `revoked-privilege` grants the privilege again after 10, and `abandoned-slot` drops its slot after 30; `--seconds` changes that for one run. The rolled-back update does leave dead rows in `customers` for autovacuum, like any rolled-back update.
@@ -172,6 +174,18 @@ It is the one scenario that does not undo itself, so it only starts with `--conf
 - **The way back is a restore to the moment before the drop.** The lab takes a full backup at every deploy and archives the WAL all the time, so a point-in-time restore brings the table back ([lab README, Backups](../../labs/postgresql-single/README.md#backups-pgbackrest-and-the-s3-bucket)). The other way is to [rebuild the shop database](../../labs/postgresql-single/README.md#reset-the-shop-database), which takes about 8 minutes and generates new data.
 - **If a report holds the table,** the `DROP` gives up after `shop_migrator`'s `lock_timeout` of 5 s and tries again every 20 s. Each attempt holds up the statements on `orders` for those 5 seconds, so the application's lock timeouts come in short bursts. A report holds `orders` about half of the time, and the longest one (`bi_extract`) for 5 minutes: that is why the scenario runs for 10.
 - **That waiting `DROP` is your chance to stop it.** It shows in pg_activity and on **PostgreSQL lock blocking** (who waits: `shop_migrator`, `psql`). Cancel it or terminate its session, and the scenario ends with nothing dropped.
+
+### similar-products: a launch day
+
+The shop launches a "similar products" box. A model outside the database turns each product into an embedding, a list of 1536 numbers, and products that are alike get embeddings close to each other. The box shows the 10 products whose embeddings are closest to this one's, by cosine distance.
+
+- **The first part is yours.** The scenario needs the `vector` data type in the shop database, and PostgreSQL does not have it built in. Without it, the scenario stops at once with PostgreSQL's error. Adding it changes the server and the database, so do it the way you would in production.
+- **The first run creates the table.** `shop.product_embeddings` holds one embedding per product: 20,000 rows, 160 MB, made in about 15 s. The lab has no model, so the embeddings are generated, and products of the same category lie close together, as a model would place them.
+- **Then the pages open:** 6 lookups a second, from 4 connections. Watch what that does to the server and to the rest of the shop.
+- **Every minute the log says how it went** (`journalctl -u labapp-workload`): lookups, average time, how many found fewer than 10 products, and how many failed. A box with fewer than 10 products is a failure as well, but nothing else reports it: no error, nothing in PostgreSQL's log. The metrics split them by `kind` (`similar`, `cheaper`) and `result` (`ok`, `short`, `error`).
+- **Done means fast, and 10 products in every box,** at 6 lookups a second.
+- **Its connections stay open for the whole run.** A change that only applies to new sessions needs them to reconnect: terminate them (application `labapp-similar-products`) and they reconnect at once. The lookups that were running count as failed.
+- **It runs for 30 minutes and keeps its table,** with what you built on it, so the next run starts from where you left it: run it again to check a fix. `DROP TABLE shop.product_embeddings` starts over; the next run creates the table again.
 
 ## Commands
 
@@ -234,7 +248,7 @@ The role's defaults (`ansible/roles/labapp/defaults/main.yml`), overridable in t
 | `labapp_workload_wave` | `{period: 3600, amplitude: 0.4}` | The traffic cycle |
 | `labapp_workload_flash_sale` | every 30 min, first at 20, 3 min, 3× | |
 | `labapp_workload_jobs` | the schedule above | `every`, `first` and `target` in seconds; `stock_recount` also takes `mode`, `cart_cleanup` `batch_size` |
-| `labapp_workload_scenarios` | 10 min and 5 min | `seconds` each scenario runs before it ends by itself; `forgotten_transaction` also takes `customers` |
+| `labapp_workload_scenarios` | 10 min and 5 min | `seconds` each scenario runs before it ends by itself; `forgotten_transaction` also takes `customers`, `similar_products` `per_second` and `workers` |
 
 ## Metrics
 
@@ -258,5 +272,7 @@ The probe serves port 9300 and the workload port 9302 (`/metrics`), collected by
 | `labapp_back_office_queries_total{role, result}` | Its queries, `result` = ok / error |
 | `labapp_job_active{job_name}` | 1 while a report or batch job runs |
 | `labapp_scenario_active{scenario}` | 1 while a scenario runs |
+| `labapp_similar_products_lookups_total{kind, result}` | Lookups of the `similar-products` scenario, `kind` = similar / cheaper, `result` = ok / short / error |
+| `labapp_similar_products_seconds_total{kind}` | Time spent in those lookups |
 | `labapp_job_runs_total{job_name, result}` | Job runs, `result` = ok / error |
 | `labapp_job_last_duration_seconds{job_name}` | Duration of the last run |
