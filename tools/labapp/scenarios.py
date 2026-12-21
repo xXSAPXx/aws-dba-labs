@@ -2,7 +2,7 @@
 
 A scenario plays a person or a tool doing something that goes wrong in production: a transaction left open,
 a migration started at the wrong moment, a privilege revoked, a replication slot left behind, a table
-dropped by mistake. It runs inside the labapp-workload
+dropped by mistake, a new feature launched on a database not ready for it. It runs inside the labapp-workload
 service, as the database user that person or tool would use, ends by itself after its time limit, and is
 marked on the lab's Grafana dashboards.
 
@@ -219,6 +219,124 @@ def abandoned_slot(run):
     return f"the scenario dropped the slot after {run.age():.0f} s; it held {held:.0f} MB of WAL"
 
 
+# The feature's table, as its migration would create it. One embedding per product, 1536 dimensions like a common
+# text embedding model's. The lab has no model: the vectors are generated, and products of the same category lie
+# close together (a random point per category, plus noise per product), as a model would place them.
+EMBEDDINGS_TABLE_SQL = """
+CREATE TABLE shop.product_embeddings (
+    product_id  bigint PRIMARY KEY REFERENCES shop.products (id),
+    model       text NOT NULL,
+    embedding   vector(1536) NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+)"""
+
+EMBEDDINGS_FILL_SQL = """
+INSERT INTO shop.product_embeddings (product_id, model, embedding)
+SELECT p.id, 'lab-generated-1536',
+       (SELECT array_agg(c.x + (random() - 0.5) * 0.6 ORDER BY c.i)
+        FROM unnest(centre.v) WITH ORDINALITY AS c (x, i))::vector
+FROM shop.products p
+JOIN (SELECT id, (SELECT array_agg(random() - 0.5 + 0 * g + 0 * id) FROM generate_series(1, 1536) g) AS v
+      FROM shop.categories) centre ON centre.id = p.category_id"""
+
+# What the product page asks: the 10 products closest to this one (cosine distance), and on a third of the pages
+# the 10 closest that cost less ("similar, but cheaper").
+SIMILAR_SQL = {
+    "similar": """
+SELECT product_id
+FROM shop.product_embeddings
+WHERE product_id <> %(product)s
+ORDER BY embedding <=> (SELECT embedding FROM shop.product_embeddings WHERE product_id = %(product)s)
+LIMIT 10""",
+    "cheaper": """
+SELECT e.product_id
+FROM shop.product_embeddings e
+JOIN shop.products p ON p.id = e.product_id
+WHERE p.price < (SELECT price FROM shop.products WHERE id = %(product)s) AND e.product_id <> %(product)s
+ORDER BY e.embedding <=> (SELECT embedding FROM shop.product_embeddings WHERE product_id = %(product)s)
+LIMIT 10""",
+}
+
+
+def similar_products(run):
+    """The shop launches a "similar products" box on its product pages, backed by vector search in PostgreSQL."""
+    setup = run.connect("migrator", "liquibase")
+    if setup.execute("SELECT to_regtype('vector')").fetchone()[0] is None:
+        return 'stopped at once: type "vector" does not exist in the shop database'
+    if setup.execute("SELECT to_regclass('shop.product_embeddings')").fetchone()[0] is None:
+        LOG.info("scenario %s: creating shop.product_embeddings (one embedding per product)", run.name)
+        started = time.time()
+        with setup.transaction():
+            setup.execute(EMBEDDINGS_TABLE_SQL)
+            setup.execute(EMBEDDINGS_FILL_SQL)
+        setup.execute("ANALYZE shop.product_embeddings")
+        LOG.info("scenario %s: shop.product_embeddings created in %.0f s", run.name, time.time() - started)
+    # The cheapest products have fewer than 10 cheaper ones: their "cheaper" box would be short whatever the database
+    # does, so those pages never ask for it.
+    cheapest = {row[0] for row in setup.execute(
+        "SELECT id FROM shop.products WHERE price <= (SELECT price FROM shop.products ORDER BY price OFFSET 20 LIMIT 1)")}
+    setup.close()
+
+    per_second = float(run.settings.get("per_second", 6))
+    workers = int(run.settings.get("workers", 4))
+    interval = workers / per_second  # each worker's time between two lookups
+    counter = run.scenarios.metrics.similar_products
+    seconds = run.scenarios.metrics.similar_products_seconds
+    totals = {"ok": 0, "short": 0, "error": 0, "seconds": 0.0}
+    lock = threading.Lock()
+
+    def worker():
+        conn, failing = None, False
+        due = time.time() + random.uniform(0, interval)
+        while not run.wait(due - time.time()):
+            due = max(due + interval, time.time())  # behind schedule: no burst to catch up
+            kind = "cheaper" if random.random() < 1 / 3 else "similar"
+            product = run.shop.product_lo + random.randrange(run.shop.product_n)
+            while kind == "cheaper" and product in cheapest:
+                product = run.shop.product_lo + random.randrange(run.shop.product_n)
+            started = time.time()
+            try:
+                if conn is None or conn.closed:
+                    conn = run.connect("app", "labapp-similar-products")
+                found = len(conn.execute(SIMILAR_SQL[kind], {"product": product}).fetchall())
+                result, failing = ("ok" if found == 10 else "short"), False
+            except Exception as exc:
+                if not failing:  # once, not at every lookup while it keeps failing
+                    LOG.warning("scenario %s: %s", run.name, short_error(exc))
+                result, failing = "error", True
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
+            took = time.time() - started
+            counter.labels(kind, result).inc()
+            seconds.labels(kind).inc(took)
+            with lock:
+                totals[result] += 1
+                totals["seconds"] += took
+
+    threads = [threading.Thread(target=worker, name=f"scenario-{run.name}-{i}", daemon=True) for i in range(workers)]
+    for thread in threads:
+        thread.start()
+
+    def summary(t):
+        n = t["ok"] + t["short"] + t["error"]
+        avg = 1000 * t["seconds"] / n if n else 0
+        return f"{n} lookups, average {avg:.0f} ms, {t['short']} with fewer than 10 products, {t['error']} failed"
+
+    last = dict(totals)
+    while not run.wait(60):
+        with lock:
+            now = dict(totals)
+        LOG.info("scenario %s, last minute: %s", run.name,
+                 summary({k: now[k] - last[k] for k in now}))
+        last = now
+    for thread in threads:
+        thread.join(timeout=10)
+    return f"{summary(totals)}; shop.product_embeddings stays"
+
+
 SCENARIOS = {
     "forgotten-transaction": {
         "summary": "A support engineer updates customers in psql and leaves the transaction open.",
@@ -314,6 +432,27 @@ SCENARIOS = {
         "connections": ["migrator"],
         "confirm": "orders",  # the scenario only starts with: --confirm orders
         "run": dropped_table,
+    },
+    "similar-products": {
+        "summary": "The shop launches a \"similar products\" box on every product page, backed by vector search in PostgreSQL.",
+        "runs_as": "shop_migrator, application liquibase, for the table; shop_app, application labapp-similar-products, for the lookups",
+        "does": [
+            "Needs the vector data type in the shop database. Without it, the scenario stops at once with PostgreSQL's error.",
+            "The first run creates shop.product_embeddings: one embedding of 1536 dimensions per product (20,000). "
+            "There is no model in the lab: the vectors are generated, and products of the same category lie close together.",
+            "Then, as product pages open: 6 lookups a second by default, each for the 10 most similar products (cosine distance), "
+            "and on a third of the pages the 10 most similar that cost less (\"similar, but cheaper\").",
+            "Every minute the log says how many lookups ran, how long they took, and how many found fewer than 10 products. "
+            "Metrics: labapp_similar_products_lookups_total and labapp_similar_products_seconds_total.",
+        ],
+        "switches_off": "Nothing. shop_app's statement_timeout of 5 s applies to every lookup.",
+        "leaves": (
+            "The table shop.product_embeddings, with whatever you built on it: the next run starts from there. "
+            "DROP TABLE shop.product_embeddings removes it."
+        ),
+        "seconds": 1800,
+        "connections": ["migrator", "app"],
+        "run": similar_products,
     },
 }
 

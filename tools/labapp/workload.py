@@ -88,6 +88,9 @@ class Metrics:
         self.back_office = Gauge("labapp_load_back_office", "1 while the back office (support and finance queries) is on")
         self.back_office_queries = Counter("labapp_back_office_queries", "Back office queries by role and result", ["role", "result"])
         self.scenario_active = Gauge("labapp_scenario_active", "1 while a scenario (labapp scenario run) runs", ["scenario"])
+        self.similar_products = Counter("labapp_similar_products_lookups", "Similar-products lookups (scenario similar-products) by kind and result",
+                                        ["kind", "result"])
+        self.similar_products_seconds = Counter("labapp_similar_products_seconds", "Time spent in similar-products lookups", ["kind"])
 
 
 # ---- shop data -----------------------------------------------------------------------------------

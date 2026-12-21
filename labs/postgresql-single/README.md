@@ -133,6 +133,7 @@ labapp scenario run migration-behind-report   # an ALTER TABLE waits behind a lo
 labapp scenario run revoked-privilege         # a security cleanup revokes SELECT on orders from the application
 labapp scenario run abandoned-slot            # a replication slot nobody reads holds the WAL
 labapp scenario run dropped-table --confirm orders   # DROP TABLE shop.orders: it stays dropped
+labapp scenario run similar-products          # the shop launches vector search: "similar products" on every page
 labapp scenario stop                          # end them now
 ```
 
