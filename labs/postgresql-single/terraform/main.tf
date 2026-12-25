@@ -2,7 +2,7 @@
 
 ####################################################################################################################################
 ######################################## LAB: postgresql-single ####################################################################
-# Single Percona PostgreSQL 17 server (private subnet) monitored by PMM 3 (public subnet, also the SSH jump host).
+# Single PostgreSQL 17 server (private subnet) monitored by PMM 3 (public subnet, also the SSH jump host).
 # Terraform builds the infrastructure, Ansible (../ansible) configures the servers.
 # The modules are shared with the other labs: ../../../modules.
 

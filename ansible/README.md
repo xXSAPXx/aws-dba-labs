@@ -61,6 +61,7 @@ A variable that one play's role defines by default is not known in another play.
 | `common` | `ansible/roles/` | Hostname, `/etc/hosts` entries for every lab server, EPEL, admin tools; turns off the Cockpit web console the Rocky images come with (port 9090) |
 | `data_volume` | `ansible/roles/` | Formats and mounts the database server's EBS volumes: the data volume, and extra ones such as a backup disk (before the database is installed) |
 | `percona_release` | `ansible/roles/` | Installs `percona-release`, which manages the Percona repositories |
+| `pgdg_repo` | `ansible/roles/` | The PostgreSQL project's own package repository (PGDG): PostgreSQL, its extensions and tools |
 | `pmm_server` | `ansible/roles/` | Docker, the PMM 3 container, the PMM admin password, and the lab's dashboards for PMM (`pmm_server_dashboards`, uploaded whenever PMM's copy differs) |
 | `prometheus_grafana` | `ansible/roles/` | Prometheus and Grafana in Docker Compose next to PMM: Prometheus finds the lab's servers by their tags (EC2 service discovery) and scrapes their node_exporter, Grafana has it as its data source |
 | `node_exporter` | `ansible/roles/` | node_exporter from EPEL on the database server, with its textfile collector in `/var/lib/node_exporter/textfile_collector`, where the backup scripts write their metrics |
@@ -69,7 +70,7 @@ A variable that one play's role defines by default is not known in another play.
 | `postgresql_client` | `ansible/roles/` | psql and pgbench on the load generator, database passwords in `~/.pgpass` |
 | `liquibase` | `ansible/roles/` | Java, Liquibase and the lab's JDBC drivers on the PMM server (PostgreSQL by default, MySQL Connector/J in the MySQL lab); copies a changelog from the repo (e.g. `schema/shop`, `schema/sportsbook`) and applies the pending migrations; `liquibase-<db>` wrapper command |
 | `labapp` | `ansible/roles/` | The lab's simulated application ([tools/labapp](../tools/labapp/README.md)): the availability probe and the shop workload as services, their annotations in the lab's Grafana, and the "PostgreSQL lock blocking" dashboard in PMM ("Lab: Application" comes from `prometheus_grafana`) |
-| `postgresql` | `labs/postgresql-single/ansible/roles/` | Percona PostgreSQL 17, its configuration, pg_stat_monitor, the `pmm` monitoring user |
+| `postgresql` | `labs/postgresql-single/ansible/roles/` | PostgreSQL 17 from PGDG, its configuration, pg_stat_monitor, the `pmm` monitoring user |
 | `mysql_client` | `ansible/roles/` | The MySQL client on the load generator, the admin login in `~/.my.cnf` |
 | `mysql_tools` | `ansible/roles/` | Tools on the MySQL server. Live: Dolphie (a real-time dashboard: processlist, transactions and locks, InnoDB, replication, metric graphs) |
 | `sysbench` | `ansible/roles/` | sysbench on the load generator: creates its tables once, then a steady load at a fixed rate as the `sysbench-workload` service |
@@ -88,7 +89,7 @@ roles/postgresql/
   defaults/main.yml     The settings: PostgreSQL version, packages, postgresql.conf values.
   templates/            Config files with placeholders: pg_hba.conf.j2, 01-lab.conf.j2
   handlers/main.yml     "Restart PostgreSQL" / "Reload PostgreSQL", run only when needed
-  meta/main.yml         Dependencies: run percona_release before this role
+  meta/main.yml         Dependencies: run pgdg_repo before this role
 ```
 
 **Tasks** describe the state you want, not the command to run:

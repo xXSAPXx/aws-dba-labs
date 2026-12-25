@@ -12,7 +12,7 @@
     mode: "0644"
 
 # sudo -i starts with sudo's secure_path, which has no /usr/local/bin on EL. Put it first, as in a
-# normal login, so the lab's tools there (pg_activity, the pg_top wrapper, labapp) are found.
+# normal login, so the lab's tools there (labapp, sportsbook, Dolphie) are found.
 - name: Add /usr/local/bin to PATH in login shells that lack it
   ansible.builtin.copy:
     content: |
