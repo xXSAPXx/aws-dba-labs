@@ -6,6 +6,11 @@ data_volume_extra_volumes:
   - id: "{{ backup_volume_id }}"
     mount_point: /backup
 
+# The VM configuration script from dba-ops-scripts (the vm_config role) sets up the VM for this database and installs the
+# admin tools, so the common role installs none here:
+vm_config_db: mysql
+common_packages: []
+
 # Backups: this server's folder in the lab's S3 bucket (bucket and region from the inventory).
 mysql_backup_s3: "s3://{{ backup_bucket }}/mysql"
 mysql_backup_s3_region: "{{ backup_bucket_region }}"

@@ -23,6 +23,13 @@
 - name: Write the configuration
   ansible.builtin.import_tasks: config.yml
 
+# Before the first start, so PostgreSQL starts with the new limits right away; after initdb, because the audit rules
+# need postgresql.conf:
+- name: Configure the VM
+  ansible.builtin.import_role:
+    name: vm_config
+    tasks_from: configure.yml
+
 - name: Start PostgreSQL
   ansible.builtin.systemd_service:
     name: "{{ postgresql_service }}"

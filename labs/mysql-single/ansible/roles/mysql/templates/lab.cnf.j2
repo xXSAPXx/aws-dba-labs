@@ -10,6 +10,8 @@ server_id = {{ mysql_server_id }}
 max_connections = {{ mysql_max_connections }}
 # Accounts are matched by IP, not by host name: no DNS lookup on every connection.
 skip_name_resolve = ON
+# No usage data for Percona (its agent is off too).
+loose_percona_telemetry_disable = ON
 # Password policy (the validate_password component comes installed with the server). LOW checks only the length (8+).
 # The default, MEDIUM, also wants a digit, both cases and a special character; the lab's generated passwords
 # are 24 random letters and digits, so they may miss any of these.

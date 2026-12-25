@@ -16,7 +16,7 @@ common_download_delay: 15
 # random. Mirrors can be slow or days behind; the official server is neither. false keeps the mirror list.
 common_rocky_official_server: true
 
-# Admin tools installed on every lab server.
+# Admin tools installed on every lab server. The database servers set an empty list: they get theirs from the vm_config role.
 common_packages:
   - bash-completion
   - bat

@@ -30,7 +30,8 @@ postgresql_tls_ca_days: 3650
 # Size of the generated shop data (schema/shop): 1 = about 1.5-2 GB. Used only when the data is first generated.
 shop_scale: 1
 
-# The dba-ops-scripts repository on this machine, next to this one: the postgresql_backup_script and postgresql_wal_monitor
-# roles install the PostgreSQL backup script, the WAL monitor and their log rotation from there, and Grafana gets
+# The dba-ops-scripts repository on this machine, next to this one: the vm_config, postgresql_backup_script and
+# postgresql_wal_monitor roles install the VM configuration script, the PostgreSQL backup script, the WAL monitor and their
+# log rotation from there, and Grafana gets
 # their dashboard from there (prometheus_grafana_dashboards in pmm_server.yml).
 dba_ops_scripts_dir: "{{ playbook_dir }}/../../../../dba-ops-scripts"

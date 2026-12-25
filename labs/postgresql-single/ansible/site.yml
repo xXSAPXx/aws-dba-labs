@@ -59,6 +59,10 @@
     # and replication come at the end (replica.yml); until then it is an empty cluster.
     - role: data_volume # before PostgreSQL is installed: its files go to the data disk
       when: "'postgresql_servers' in group_names"
+    - role: swap_file # 1 GB of swap on the OS disk
+      when: "'postgresql_servers' in group_names"
+    - role: vm_config # the VM configuration script from dba-ops-scripts: the admin tools; the postgresql role runs its next step
+      when: "'postgresql_servers' in group_names"
     - role: postgresql # with TLS: the server's own key and certificate, signed by the lab CA
       when: "'postgresql_servers' in group_names"
     - role: pgbackrest # the stanza in the S3 bucket (encrypted), then WAL archiving (a restart), then a check; a replica: only the configuration
@@ -123,3 +127,15 @@
 # Without one, its plays find no hosts and end at once.
 - name: Build the replica
   ansible.builtin.import_playbook: replica.yml
+
+# The end check, with everything running: fails if a setting of the VM configuration script is not OK, and lists what is
+# left for the DBA.
+- name: Check the configuration of the PostgreSQL servers' VMs
+  hosts: postgresql_servers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The VM configuration script's report
+      ansible.builtin.import_role:
+        name: vm_config
+        tasks_from: report.yml

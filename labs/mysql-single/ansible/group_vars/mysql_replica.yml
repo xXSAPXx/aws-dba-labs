@@ -8,6 +8,11 @@ data_volume_extra_volumes:
   - id: "{{ backup_volume_id }}"
     mount_point: /backup
 
+# The VM configuration script from dba-ops-scripts (the vm_config role) sets up the VM for this database and installs the
+# admin tools, so the common role installs none here:
+vm_config_db: mysql
+common_packages: []
+
 mysql_server_id: 2
 
 # Its own backups go to a folder of their own, inside the source's (the IAM role allows everything under mysql/).

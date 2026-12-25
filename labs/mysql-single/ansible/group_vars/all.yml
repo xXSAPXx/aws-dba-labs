@@ -32,8 +32,9 @@ mysql_proxysql_monitoring_password: "{{ lookup('ansible.builtin.password', playb
 # Used only when the data is first generated.
 sportsbook_scale: 1
 
-# The dba-ops-scripts repository on this machine, next to this one: replica.yml installs its AWS backup and restore
-# scripts to build the replica (an existing copy in /opt/scripts is kept; only its bucket is set).
+# The dba-ops-scripts repository on this machine, next to this one: the vm_config role installs its VM configuration script
+# on every MySQL server, and replica.yml its AWS backup and restore scripts to build the replica (an existing copy of these
+# in /opt/scripts is kept; only its bucket is set).
 dba_ops_scripts_dir: "{{ playbook_dir }}/../../../../dba-ops-scripts"
 
 # MySQL's max_connections, on the source and the replica (roles/mysql). ProxySQL's connection caps are computed from

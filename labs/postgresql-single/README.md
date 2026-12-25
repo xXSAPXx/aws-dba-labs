@@ -31,7 +31,7 @@ Run all commands from a Linux or macOS shell. On Windows, use Ubuntu on WSL (see
    ```bash
    ansible-galaxy collection install -r labs/postgresql-single/ansible/requirements.yml
    ```
-4. Clone [dba-ops-scripts](https://github.com/xXSAPXx/dba-ops-scripts) next to this repository (`dba-ops-scripts/` beside `aws-dba-labs/`): the playbook installs its PostgreSQL backup script and WAL monitor from there (`dba_ops_scripts_dir` in `ansible/group_vars/all.yml`).
+4. Clone [dba-ops-scripts](https://github.com/xXSAPXx/dba-ops-scripts) next to this repository (`dba-ops-scripts/` beside `aws-dba-labs/`): the playbook takes the VM configuration script, the PostgreSQL backup script and the WAL monitor from there (`dba_ops_scripts_dir` in `ansible/group_vars/all.yml`).
 
 ## Deploy
 
@@ -41,10 +41,10 @@ terraform init
 terraform apply              # about 2.5 minutes
 
 cd ../ansible
-ansible-playbook site.yml    # about 15 minutes on the first run, 4 after that
+ansible-playbook site.yml    # about 17 minutes on the first run with the replica, 5 after that
 ```
 
-`terraform apply` also writes the SSH config (`~/.ssh/aws-postgresql-lab.conf`) and the Ansible inventory (`ansible/inventory.ini`) with the new IPs, the disks, the backup bucket and the passphrase's secret. The playbook installs PostgreSQL (with TLS, its certificate signed by the lab CA) and PMM, sets up pgBackRest (encrypted) with WAL archiving to the bucket, the backup script and the WAL archiving monitor with their cron, generates the lab passwords into `ansible/credentials/`, registers PostgreSQL in PMM, builds the shop database with Liquibase (the first run also generates its data, about 5 minutes), and starts the application: the labapp probe and the shop workload. Last, it takes the first full backup (about a minute).
+`terraform apply` also writes the SSH config (`~/.ssh/aws-postgresql-lab.conf`) and the Ansible inventory (`ansible/inventory.ini`) with the new IPs, the disks, the backup bucket and the passphrase's secret. The playbook sets up the PostgreSQL server's VM with [`vm_config_v3.sh`](../../ansible/README.md#the-database-servers-vm-a-script-not-ansible) from dba-ops-scripts (and checks it at the end), installs PostgreSQL (with TLS, its certificate signed by the lab CA) and PMM, sets up pgBackRest (encrypted) with WAL archiving to the bucket, the backup script and the WAL archiving monitor with their cron, generates the lab passwords into `ansible/credentials/`, registers PostgreSQL in PMM, builds the shop database with Liquibase (the first run also generates its data, about 5 minutes), and starts the application: the labapp probe and the shop workload. Last, it takes the first full backup (about a minute).
 
 The two servers are set up at the same time, and the shop's data is generated while PMM is still being installed: the long steps overlap. If the new NAT gateway is slow to pass traffic, the first run takes a minute or two longer.
 
@@ -545,3 +545,8 @@ The deploy of 25 December 2026, from scratch with the replica (Terraform 161 s, 
 - **Monitoring:** PMM has the metrics and the queries of both servers, and showed the blocker of `forgotten-transaction` and its waiting sessions. Every target in Prometheus is up, and no panel of the lab's Grafana dashboards has an error.
 - **The tools:** pg_activity and pgBadger as PGDG packages; pg_top without the libpq warning that needed a wrapper before.
 - **Running the playbook again** changes nothing (296 s, with the replica).
+
+A second deploy on 25 December 2026, from scratch with the replica (Terraform 161 s, playbook 1,007 s: 19 min 28 s), checked `vm_config_v3.sh` and the swap file:
+- **The script's report** passes on both database servers. Its open points are the huge pages and the memory overcommit. SELinux enforcing, without a denial.
+- **All three servers rebooted at once:** back in 31 s. Swap, disk settings and the kernel's settings were in place, Transparent Huge Pages are off from the boot on, the replica streams over TLSv1.3 again, pgBackRest's `check` passes and the application continued.
+- **Running the playbook again** changes nothing (308 s, with the replica).

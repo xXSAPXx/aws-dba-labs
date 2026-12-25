@@ -1,0 +1,18 @@
+---
+# Step 3 of 3, at the end of the playbook, with the database running: the script checks every setting and changes nothing.
+- name: Check the VM's configuration (--system_report)
+  ansible.builtin.command: "{{ vm_config_path }} --system_report --db {{ vm_config_db }}"
+  register: vm_config_report
+  changed_when: false
+  failed_when: false # the next tasks show the report first
+
+# Without the settings that are OK:
+- name: Show what is not OK, and what is left for the DBA
+  ansible.builtin.debug:
+    msg: "{{ vm_config_report.stdout | regex_replace('\x1b\\[[0-9;]*m', '') | split('\n') | select | reject('match', '✅|_+$') | list }}"
+
+- name: Stop if a setting is not OK
+  ansible.builtin.assert:
+    that: vm_config_report.rc == 0
+    fail_msg: "The VM's configuration is not OK: see the ❌ lines above. By hand: sudo {{ vm_config_path }} --system_report --db {{ vm_config_db }}"
+    success_msg: Every setting is OK.

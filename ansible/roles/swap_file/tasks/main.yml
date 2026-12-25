@@ -1,0 +1,29 @@
+---
+# Under a temporary name first: an interrupted run leaves no half-written swap file behind. mkswap also sets the SELinux label.
+- name: Create the swap file
+  ansible.builtin.shell: |
+    set -e
+    umask 077
+    dd if=/dev/zero of={{ swap_file_path }}.new bs=1M count={{ swap_file_size_mb }} status=none
+    mkswap {{ swap_file_path }}.new
+    mv {{ swap_file_path }}.new {{ swap_file_path }}
+  args:
+    creates: "{{ swap_file_path }}"
+
+- name: Turn it on at every boot (/etc/fstab)
+  ansible.posix.mount:
+    path: none
+    src: "{{ swap_file_path }}"
+    fstype: swap
+    opts: defaults
+    state: present
+
+- name: List the swap in use
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: swap_file_in_use
+  changed_when: false
+
+- name: Turn it on now
+  ansible.builtin.command: swapon {{ swap_file_path }}
+  when: swap_file_path not in swap_file_in_use.stdout_lines
+  changed_when: true
