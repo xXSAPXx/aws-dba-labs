@@ -1,5 +1,5 @@
 ---
-# percona-release manages the Percona repositories (PostgreSQL, PMM client, PXC, MongoDB...).
+# percona-release manages the Percona repositories (MySQL, PMM client, PXC, MongoDB...).
 - name: Install the percona-release repository tool
   ansible.builtin.dnf:
     name: https://repo.percona.com/yum/percona-release-latest.noarch.rpm

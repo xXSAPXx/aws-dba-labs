@@ -32,7 +32,7 @@ flowchart LR
 
 | Lab | What it deploys | Status |
 |---|---|---|
-| [postgresql-single](labs/postgresql-single/) | Percona PostgreSQL 17 + PMM 3 | Available |
+| [postgresql-single](labs/postgresql-single/) | PostgreSQL 17 (PGDG) + PMM 3 | Available |
 | [mysql-single](labs/mysql-single/) | Percona Server for MySQL 8.4 + PMM 3 under a simulated sportsbook's traffic, backup disk and S3 bucket for XtraBackup and binlog backups | Available |
 | postgresql-patroni | Patroni HA cluster with etcd, pgBackRest backups to S3 | Planned |
 | pxc | Percona XtraDB Cluster | Planned |
@@ -89,6 +89,7 @@ ansible/roles/        Shared Ansible roles, used by every lab (how it works: ans
   common/             Hostname, /etc/hosts, EPEL, admin tools, Cockpit off
   data_volume/        Formats and mounts a database server's EBS volumes (data, backup)
   percona_release/    Percona repository tool
+  pgdg_repo/          The PostgreSQL project's package repository (PGDG)
   pmm_server/         PMM 3 in Docker, admin password
   prometheus_grafana/ Prometheus and Grafana in Docker next to PMM, EC2 service discovery
   node_exporter/      node_exporter from EPEL, textfile collector for the backup scripts' metrics

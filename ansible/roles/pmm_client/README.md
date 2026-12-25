@@ -9,7 +9,7 @@ This role adds that to PMM with two files that also work outside the lab:
 | [templates/lock-blocking.yml.j2](templates/lock-blocking.yml.j2) | Three custom queries for PMM's PostgreSQL exporter |
 | [files/postgresql-lock-blocking-dashboard.json](files/postgresql-lock-blocking-dashboard.json) | The dashboard "PostgreSQL lock blocking" |
 
-Tested on PMM 3.9.1 (server and client) with Percona Server for PostgreSQL 17.
+Tested on PMM 3.9.1 (server and client) with Percona Server for PostgreSQL 17, and on PMM 3.12.0 with PostgreSQL 17 from PGDG.
 
 ## How it works
 

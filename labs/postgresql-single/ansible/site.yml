@@ -15,7 +15,7 @@
         tasks_from: password
 
     # Before the PostgreSQL servers ask it to sign their certificates (TLS). Only the task file: the role would bring its
-    # dependencies (percona_release) to this machine.
+    # dependencies (pgdg_repo) to this machine.
     - name: The lab CA
       ansible.builtin.import_tasks: roles/postgresql/tasks/ca.yml
 

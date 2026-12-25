@@ -4,13 +4,13 @@ postgresql_bin_dir: /usr/pgsql-{{ postgresql_version }}/bin
 postgresql_data_dir: /var/lib/pgsql/{{ postgresql_version }}/data
 postgresql_service: postgresql-{{ postgresql_version }}
 
-# Percona Distribution for PostgreSQL packages:
+# PGDG packages (the PostgreSQL project's repository, role pgdg_repo):
 postgresql_packages:
-  - percona-postgresql{{ postgresql_version }}-server
-  - percona-pgbackrest
-  - percona-pg_repack{{ postgresql_version }}
-  - percona-pg_stat_monitor{{ postgresql_version }}
-  - percona-pgaudit{{ postgresql_version }}
+  - postgresql{{ postgresql_version }}-server
+  - pgbackrest
+  - pg_repack_{{ postgresql_version }}
+  - pg_stat_monitor_{{ postgresql_version }}
+  - pgaudit_{{ postgresql_version }}
   - python3-psycopg2 # used by the community.postgresql modules
 
 # Options for initdb (only when the cluster is created): checksums detect pages damaged by storage.

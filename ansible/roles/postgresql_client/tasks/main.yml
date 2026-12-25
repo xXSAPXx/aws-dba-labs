@@ -1,12 +1,7 @@
 ---
-- name: Enable the Percona Distribution for PostgreSQL repository
-  ansible.builtin.command: percona-release setup ppg{{ postgresql_client_version }}
-  args:
-    creates: /usr/pgsql-{{ postgresql_client_version }}/bin/psql
-
 - name: Install the PostgreSQL client tools (psql, pgbench)
   ansible.builtin.dnf:
-    name: percona-postgresql{{ postgresql_client_version }}
+    name: postgresql{{ postgresql_client_version }}
     state: present
 
 - name: Put the tools on PATH

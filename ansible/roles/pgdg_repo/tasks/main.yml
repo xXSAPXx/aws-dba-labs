@@ -1,0 +1,18 @@
+---
+# The PostgreSQL project's own package repository (PGDG, download.postgresql.org): every supported PostgreSQL version, its
+# extensions and tools (pgBackRest, pgBadger, PgBouncer, Patroni...).
+- name: Disable the distribution's PostgreSQL module (it hides the PGDG packages)
+  ansible.builtin.command: dnf -y module disable postgresql
+  changed_when: false
+  when: ansible_facts['distribution_major_version'] | int < 10 # EL10 has no dnf modules
+
+- name: Install the PGDG repository
+  ansible.builtin.dnf:
+    name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_facts['distribution_major_version'] }}-{{ ansible_facts['architecture'] }}/pgdg-redhat-repo-latest.noarch.rpm"
+    state: present
+    disable_gpg_check: true # bootstrap package: it installs the PGDG signing keys itself
+  # Tries again instead of failing: on a new lab, the NAT gateway may still drop packets at this point.
+  register: pgdg_repo_install
+  until: pgdg_repo_install is success
+  retries: 10
+  delay: 15
