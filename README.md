@@ -88,6 +88,8 @@ modules/              Shared Terraform modules, used by every lab
 ansible/roles/        Shared Ansible roles, used by every lab (how it works: ansible/README.md)
   common/             Hostname, /etc/hosts, EPEL, admin tools, Cockpit off
   data_volume/        Formats and mounts a database server's EBS volumes (data, backup)
+  swap_file/          A small swap file on a database server's OS disk
+  vm_config/          Sets up a database server's VM with the script from dba-ops-scripts, and checks it at the end
   percona_release/    Percona repository tool
   pgdg_repo/          The PostgreSQL project's package repository (PGDG)
   pmm_server/         PMM 3 in Docker, admin password

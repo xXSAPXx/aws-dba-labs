@@ -13,13 +13,18 @@
   loop: "{{ mysql_extra_repositories }}"
   changed_when: false # enabling an already enabled repository is a no-op
 
-# PERCONA_TELEMETRY_DISABLE: Percona's packages would otherwise install and start a telemetry agent.
 - name: Install Percona Server, XtraBackup, MySQL Shell, Percona Toolkit and the AWS CLI
   ansible.builtin.dnf:
     name: "{{ mysql_packages }}"
     state: present
-  environment:
-    PERCONA_TELEMETRY_DISABLE: "1"
+
+# The server's package brings an agent that sends usage data to Percona, and starts it (PERCONA_TELEMETRY_DISABLE=1 during the
+# install does not prevent that). MySQL itself collects no data for it either: percona_telemetry_disable in lab.cnf.
+- name: Turn off Percona's telemetry agent
+  ansible.builtin.systemd_service:
+    name: percona-telemetry-agent
+    state: stopped
+    enabled: false
 
 
 ##################################################################
@@ -52,6 +57,12 @@
     group: root
     mode: "0644"
   notify: Restart MySQL
+
+# Before the first start, so MySQL starts with the new limits and jemalloc right away:
+- name: Configure the VM
+  ansible.builtin.import_role:
+    name: vm_config
+    tasks_from: configure.yml
 
 # The first start creates the data directory on the data volume (mysqld --initialize) and writes a
 # temporary root password to the error log.

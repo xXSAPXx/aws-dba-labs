@@ -1,0 +1,5 @@
+---
+# A small swap file on the OS disk of a database server: a reserve for short memory peaks. Without swap, a server that runs out
+# of memory can hang for minutes. Not on the data disk: swap writes would slow the database down just when memory is short.
+swap_file_path: /swapfile
+swap_file_size_mb: 1024

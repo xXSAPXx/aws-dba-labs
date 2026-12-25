@@ -17,6 +17,8 @@ Each lab has one playbook, `labs/<lab>/ansible/site.yml`. It says which roles to
     - { role: pmm_server,        when: "'pmm_server' in group_names" }
     - { role: postgresql_client, when: "'pmm_server' in group_names" }
     - { role: data_volume,       when: "'postgresql' in group_names" }
+    - { role: swap_file,         when: "'postgresql' in group_names" }
+    - { role: vm_config,         when: "'postgresql' in group_names" }
     - { role: postgresql,        when: "'postgresql' in group_names" }
     - { role: postgresql_tools,  when: "'postgresql' in group_names" }
 
@@ -31,6 +33,10 @@ Each lab has one playbook, `labs/<lab>/ansible/site.yml`. It says which roles to
   tasks:
     - import_role: { name: liquibase, tasks_from: finish.yml }
     - import_role: { name: labapp }
+
+- hosts: postgresql          # 6. the last check: is the VM configured as it should be?
+  tasks:
+    - import_role: { name: vm_config, tasks_from: report.yml }
 ```
 
 A **role** is a folder of related steps, like one chapter of a runbook. Ansible connects to each server over SSH and runs the steps from top to bottom.
@@ -40,6 +46,21 @@ Normally Ansible runs each step on every server of a play and waits for all of t
 The migrations start only in step 3, after the database server is configured: a restart for a changed setting in step 2 would cut a running update off. On a new lab they also generate the data, which takes minutes, so they run in the background during step 4 and step 5 waits for them.
 
 A variable that one play's role defines by default is not known in another play. A value that two plays need, such as the monitoring user's name, therefore belongs in the lab's `group_vars`.
+
+## The database servers' VM: a script, not Ansible
+
+Ansible installs and configures the databases. The VM under them (memory, disk, network, limits, SELinux, audit, jemalloc...) is set up by [`vm_config_v3.sh`](https://github.com/xXSAPXx/dba-ops-scripts/tree/main/vm_configuration_script) from dba-ops-scripts, the same script that sets up any other database VM. So every deploy also tests the script. The `vm_config` role runs it in three steps:
+
+| Step | When | Command |
+|---|---|---|
+| 1 | After the data disk is mounted, before the database is installed | `--fix`: dnf settings, admin tools |
+| 2 | From the database's role, right before the database's first start: it needs no restart for the new limits and jemalloc | `--system_configure --db mysql` or `postgresql` |
+| 3 | The last play of `site.yml`, with everything running | `--system_report`: the playbook **fails** if a setting is not OK, and lists what is left for the DBA |
+
+- **The playbook takes the script as it is in your `dba-ops-scripts` folder,** also with changes you have not committed. To test a change of the script on a running lab, run `ansible-playbook site.yml` again.
+- **To look yourself:** `sudo /opt/scripts/vm_config_v3.sh --system_report --db mysql` (or `postgresql`) on the server.
+- **Not used in the labs:** `--update`, because it takes minutes and needs a reboot. The Rocky Linux image is the newest one at deploy time.
+- **Only the database servers:** the PMM server and the ProxySQL nodes (Ubuntu) keep the admin tools of the `common` role.
 
 ## How Ansible finds the servers
 
@@ -60,6 +81,8 @@ A variable that one play's role defines by default is not known in another play.
 |---|---|---|
 | `common` | `ansible/roles/` | Hostname, `/etc/hosts` entries for every lab server, EPEL, admin tools; turns off the Cockpit web console the Rocky images come with (port 9090) |
 | `data_volume` | `ansible/roles/` | Formats and mounts the database server's EBS volumes: the data volume, and extra ones such as a backup disk (before the database is installed) |
+| `swap_file` | `ansible/roles/` | A 1 GB swap file on a database server's OS disk (`/swapfile`): a reserve for short memory peaks |
+| `vm_config` | `ansible/roles/` | The database server's VM: runs the VM configuration script from dba-ops-scripts, see [below](#the-database-servers-vm-a-script-not-ansible) |
 | `percona_release` | `ansible/roles/` | Installs `percona-release`, which manages the Percona repositories |
 | `pgdg_repo` | `ansible/roles/` | The PostgreSQL project's own package repository (PGDG): PostgreSQL, its extensions and tools |
 | `pmm_server` | `ansible/roles/` | Docker, the PMM 3 container, the PMM admin password, and the lab's dashboards for PMM (`pmm_server_dashboards`, uploaded whenever PMM's copy differs) |

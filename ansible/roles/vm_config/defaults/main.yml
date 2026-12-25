@@ -1,0 +1,11 @@
+---
+# The VM configuration script from dba-ops-scripts (dba_ops_scripts_dir in group_vars/all.yml): it turns a plain Rocky Linux VM
+# into a database server (memory, disk, network, limits, SELinux, audit...). It never installs a database: the lab's roles do.
+vm_config_src: "{{ dba_ops_scripts_dir }}/vm_configuration_script/vm_config_v3.sh"
+vm_config_path: /opt/scripts/vm_config_v3.sh
+
+# mysql or postgresql, set by the lab (group_vars):
+vm_config_db: ""
+
+# The script prints one of these when it changes something, and none of them on a server that is already configured:
+vm_config_changed_regex: 'Configuring|Setting it now|Fixing it now|Disabling|Locking the|Installing .+\.\.\.'

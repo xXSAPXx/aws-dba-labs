@@ -52,6 +52,10 @@
     # The MySQL servers: mysql-source, and mysql-replica while it exists (its replication is built at the end, replica.yml).
     - role: data_volume # before MySQL is installed: its files go to the data disk; also mounts /backup
       when: "'mysql' in group_names or 'mysql_replica' in group_names"
+    - role: swap_file # 1 GB of swap on the OS disk
+      when: "'mysql' in group_names or 'mysql_replica' in group_names"
+    - role: vm_config # the VM configuration script from dba-ops-scripts: the admin tools; the mysql role runs its next step
+      when: "'mysql' in group_names or 'mysql_replica' in group_names"
     - role: mysql
       when: "'mysql' in group_names or 'mysql_replica' in group_names"
     # The ProxySQL nodes (only with terraform apply -var proxysql=true): the package, and a new node's first start.
@@ -120,3 +124,15 @@
   ansible.builtin.import_playbook: proxysql.yml
   vars:
     proxysql_installed_by_site: true
+
+# The end check, with everything running: fails if a setting of the VM configuration script is not OK, and lists what is
+# left for the DBA.
+- name: Check the configuration of the MySQL servers' VMs
+  hosts: mysql:mysql_replica
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The VM configuration script's report
+      ansible.builtin.import_role:
+        name: vm_config
+        tasks_from: report.yml

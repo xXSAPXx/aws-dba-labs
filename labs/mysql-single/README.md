@@ -32,6 +32,7 @@ Run all commands from a Linux or macOS shell. On Windows, use Ubuntu on WSL (see
    ```bash
    ansible-galaxy collection install -r labs/mysql-single/ansible/requirements.yml
    ```
+4. Clone [dba-ops-scripts](https://github.com/xXSAPXx/dba-ops-scripts) next to this repository (`dba-ops-scripts/` beside `aws-dba-labs/`): the playbook takes the VM configuration script from there, and the backup and restore scripts for a replica (`dba_ops_scripts_dir` in `ansible/group_vars/all.yml`).
 
 ## Deploy
 
@@ -46,6 +47,7 @@ ansible-playbook site.yml
 
 `terraform apply` also writes the SSH config (`~/.ssh/aws-mysql-single.conf`) and the Ansible inventory (`ansible/inventory.ini`). The playbook:
 - installs MySQL, PMM and the tools, and generates the lab passwords into `ansible/credentials/`;
+- sets up the MySQL server's VM with [`vm_config_v3.sh`](../../ansible/README.md#the-database-servers-vm-a-script-not-ansible) from dba-ops-scripts, and checks it at the end;
 - registers MySQL in PMM;
 - builds the sportsbook database with Liquibase as soon as MySQL is ready. The first run also generates its data (about 1 GB, 5 minutes), in the background while PMM, Prometheus and Grafana are set up and MySQL registers with PMM;
 - starts the sportsbook application.
@@ -157,6 +159,8 @@ The settings are in `/etc/my.cnf.d/lab.cnf`, sized from the server's RAM and com
 | Audit log | `/var/log/mysql/audit.log` (JSON), Percona's `audit_log_filter` component with the filter `ddl_dcl_only` for every account: DDL, DCL and admin commands (`GRANT`, `ALTER USER`, `FLUSH`, `KILL`...), with who, when and from where. Also any statement refused for a missing privilege (errors 1044, 1142, 1143, 1227, 1370), with its error code and, for queries, its text. No other DML or SELECTs, no logins. A new file every 100 MB, 1 GB kept |
 | Buffer pool | about half the RAM (1.6 GB on the t3.medium: the 1 GB of sportsbook data fits) |
 | Temporary tables | `temptable_max_ram` about 1/16 of the RAM (192 MB), instead of 8.4's default of at least 1 GB, which stalled a 2 GB server |
+| Memory allocator | jemalloc, loaded by the [VM configuration script](../../ansible/README.md#the-database-servers-vm-a-script-not-ansible) |
+| Telemetry | off: Percona's agent and `percona_telemetry_disable` |
 | Durability | `innodb_flush_log_at_trx_commit = 1` and `sync_binlog = 1` |
 | Password policy | `validate_password` on, policy `LOW`: 8 characters or more. MEDIUM (the default) also requires a digit, both cases and a special character, which the generated passwords may lack |
 | Logins | `mysql_native_password` on, as in production (off by default in 8.4): the application's users log in with it. New accounts still get `caching_sha2_password` |
@@ -580,6 +584,14 @@ The deploy of 12 December 2026, with the replica and ProxySQL (Terraform 206 s, 
   - Then the three settings on every node, from the playbook (`proxysql.yml -t config`, 46 s): each node took the replica out 3 s after the freeze, and for good after one or two 10 s retries. 1 read failed out of about 900: it was running on the replica when MySQL froze, and still waiting at the probe's limit of 30 s. Others caught there took 26 to 28 s, then got their answer.
   - The sportsbook kept up with its target rate both times. Its failed reads in the 10 minutes around the freeze: about 460 with `proxysql-2` on production's settings (its share of the traffic), 3 with the fix on every node. Lock timeouts, as in any 10 minutes, aren't counted.
   - After the freeze, the replica was back in the reads within a minute, after the short return and the shun for its lag (218 to 241 s behind) described above.
+
+The deploy of 25 December 2026, from scratch with the replica (Terraform 141 s, playbook 858 s: 16 min 39 s), checked `vm_config_v3.sh` and the swap file (Percona Server 8.4.13-13):
+- **The script's report** passes on both database servers, with the huge pages as its only open point. SELinux enforcing, without a denial.
+- **jemalloc** is in use: over a million small allocations in `performance_schema.malloc_stats`, and no heap from the C library.
+- **Percona's telemetry** is off, the agent too.
+- **All three servers rebooted at once:** back in 30 to 36 s. Swap, disk settings and the kernel's settings were in place, Transparent Huge Pages are off from the boot on, and the applications continued. The replica was up before the source and reconnected at its next try, 60 s later.
+- **Running the playbook again** changes nothing (305 s, with the replica).
+- **Docker without a new kernel** installs in 41 s (176 s before), and PMM, Prometheus and Grafana start again after a reboot.
 
 Not tested yet:
 - **sysbench over TLS** (on demand): its login with MySQL 8.4's default authentication.

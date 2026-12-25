@@ -1,0 +1,8 @@
+---
+# Step 2 of 3, from the database's role: the database is installed but was never started, so its first start already has the new
+# limits, the OOM protection, the memory allocator and the data disk check: no restart. On a rerun nothing changes.
+# The exit code is 1 if a setting failed: the playbook stops here and shows the script's output.
+- name: Configure the VM for the database (--system_configure)
+  ansible.builtin.command: "{{ vm_config_path }} --system_configure --db {{ vm_config_db }}"
+  register: vm_config_configure
+  changed_when: vm_config_configure.stdout is search(vm_config_changed_regex)

@@ -1,0 +1,50 @@
+---
+# Step 1 of 3, before the database is installed: the script itself, the dnf settings and the admin tools (--fix).
+# Step 2 (configure.yml) runs from the database's role, right before the database's first start. Step 3 (report.yml) is the
+# last play of site.yml.
+
+- name: Check that the lab set the database
+  ansible.builtin.assert:
+    that: vm_config_db in ['mysql', 'postgresql']
+    fail_msg: vm_config_db (group_vars) must be mysql or postgresql.
+    quiet: true
+
+- name: Look for the VM configuration script in dba-ops-scripts, on this machine
+  ansible.builtin.stat:
+    path: "{{ vm_config_src }}"
+  delegate_to: localhost
+  become: false
+  register: vm_config_source
+
+- name: Stop if dba-ops-scripts is not next to this repository
+  ansible.builtin.assert:
+    that: vm_config_source.stat.exists
+    fail_msg: >-
+      {{ vm_config_src }} not found. Clone dba-ops-scripts next to aws-dba-labs (and pull its newest main),
+      or set dba_ops_scripts_dir in group_vars/all.yml.
+    quiet: true
+
+- name: Create the scripts folder
+  ansible.builtin.file:
+    path: /opt/scripts
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the VM configuration script
+  ansible.builtin.copy:
+    src: "{{ vm_config_src }}"
+    dest: "{{ vm_config_path }}"
+    owner: root
+    group: root
+    mode: "0700"
+
+# Tries again: on a new lab, the NAT gateway may still drop packets at this point. What is installed already is skipped.
+- name: Configure dnf and install the admin tools (--fix)
+  ansible.builtin.command: "{{ vm_config_path }} --fix"
+  register: vm_config_fix
+  until: vm_config_fix is success
+  retries: 5
+  delay: 15
+  changed_when: vm_config_fix.stdout is search(vm_config_changed_regex)
