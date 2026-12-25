@@ -228,6 +228,7 @@ A plain `terraform apply` removes it again, and only it. PMM then keeps `mysql-r
    - It is made read-only (`super_read_only`, persisted) before it opens.
    - Its GTIDs must match the backup's.
    - Replication starts with GTIDs (`SOURCE_AUTO_POSITION = 1`) over TLS (`SOURCE_SSL = 1`), and the source's binlogs since the backup catch it up.
+   - When the source is down, the replica tries to reconnect every 10 s without a limit (`SOURCE_CONNECT_RETRY = 10`, `SOURCE_RETRY_COUNT = 0`). MySQL 8.4's defaults give up after 10 tries, one a minute.
 3. **PMM and Prometheus:** the replica in PMM; Prometheus finds it by itself.
 
 TLS: the connection is encrypted, and the source refuses `repl` without TLS. The replica does not check the source's certificate, so a rebuilt source needs nothing copied to its replicas.

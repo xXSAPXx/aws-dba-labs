@@ -190,6 +190,12 @@
         primary_auto_position: true
         primary_ssl: true
 
+    # While the source is down, the replica tries again every 10 s and never gives up (0 = no limit). MySQL 8.4's
+    # defaults are 10 tries, one a minute, and then START REPLICA by hand. The module above has no option for the count.
+    - name: Keep trying to reconnect when the source is down
+      ansible.mysql.mysql_query:
+        query: CHANGE REPLICATION SOURCE TO SOURCE_CONNECT_RETRY = 10, SOURCE_RETRY_COUNT = 0
+
     - name: Start replication
       ansible.mysql.mysql_replication:
         mode: startreplica
